@@ -8,7 +8,9 @@ WORKDIR /src
 
 # Restauration d'abord, seule : tant que les .csproj ne changent pas, Docker
 # réutilise cette couche et la reconstruction est bien plus rapide.
-COPY global.json Directory.Build.props ./
+# .editorconfig aussi : il exempte le code généré (migrations) de l'analyse
+# stricte. Sans lui, la compilation de l'image échoue alors qu'elle passe ailleurs.
+COPY global.json Directory.Build.props .editorconfig ./
 COPY src/Atoo.Communication.Api/Atoo.Communication.Api.csproj src/Atoo.Communication.Api/
 RUN dotnet restore src/Atoo.Communication.Api/Atoo.Communication.Api.csproj
 

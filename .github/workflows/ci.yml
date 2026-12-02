@@ -1,0 +1,62 @@
+# Intégration continue du service Communication.
+#
+# À chaque envoi sur main et à chaque pull request : compilation stricte
+# (un avertissement = un échec), les tests (dont ceux sur un vrai PostgreSQL,
+# démarré par Testcontainers grâce au Docker du runner), puis l'image Docker.
+# Rien n'est publié : cette CI vérifie, elle ne déploie pas.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Droits minimaux : lire le code, rien d'autre (pas d'écriture, pas de secrets).
+permissions:
+  contents: read
+
+# Un nouvel envoi sur la même branche annule la vérification devenue inutile.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Compilation et tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Actions épinglées sur leur empreinte exacte (et non une étiquette
+      # qu'on peut déplacer) : une action compromise ne s'invite pas ici.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      # La restauration échoue si un paquet a une faille connue (NuGetAudit).
+      - name: Restauration
+        run: dotnet restore
+
+      - name: Compilation
+        run: dotnet build --configuration Release --no-restore
+
+      - name: Tests
+        run: dotnet test --configuration Release --no-build
+
+  image:
+    name: Image Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Construite seulement, jamais publiée : on vérifie que le Dockerfile
+      # produit bien le service (et lui seul, voir DevToolsIsolationTests).
+      - name: Construction de l'image
+        run: docker build --tag atoo-communication:ci .
