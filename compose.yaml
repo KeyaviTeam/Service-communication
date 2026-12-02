@@ -1,0 +1,28 @@
+# Base PostgreSQL locale du service Communication, pour le développement.
+#
+#   docker compose up -d
+#
+# Port 5433 (et non 5432) : le PostgreSQL installé sur le poste, ou celui
+# du backend Spring, occupe souvent déjà le 5432.
+#
+# Le mot de passe ci-dessous ne protège qu'une base jetable sur le poste du
+# développeur. En production, la chaîne de connexion vient d'une variable
+# d'environnement (ConnectionStrings__Communication), jamais d'un fichier.
+services:
+  postgres-communication:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: atoo_communication
+      POSTGRES_USER: atoo_communication
+      POSTGRES_PASSWORD: local-uniquement
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - communication-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U atoo_communication -d atoo_communication"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  communication-data:

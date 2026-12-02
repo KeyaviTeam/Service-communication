@@ -1,0 +1,160 @@
+using Atoo.Communication.Api.Calls.Domain;
+using Atoo.Communication.Api.Calls.Media;
+using Atoo.Communication.Api.Calls.Realtime;
+using Atoo.Communication.Api.Operations;
+using Atoo.Communication.Api.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace Atoo.Communication.Api.Calls.Application;
+
+/// <summary>Ce que fait un voyageur : vérifier qu'il peut appeler, appeler, raccrocher.</summary>
+public sealed class GuestCallService(
+    CommunicationDbContext db,
+    IStayDirectory stays,
+    RingTargets targets,
+    ICallNotifier notifier,
+    LiveKitTokenIssuer media,
+    TimeProvider clock,
+    CommunicationMetrics metrics)
+{
+    /// <summary>Réponse à « puis-je appeler ? ». Sans motif quand c'est possible.</summary>
+    public sealed record Availability(bool Available, RuleCode? Reason);
+
+    /// <summary>Raisons qui empêchent d'appeler sans être une erreur : l'application propose alors un message.</summary>
+    private static readonly RuleCode[] UnavailabilityReasons =
+    [
+        RuleCode.NoOneOnDuty,
+        RuleCode.OutsideContactWindow,
+        RuleCode.NoGuestLine,
+        RuleCode.CallInProgress,
+        RuleCode.TooManyCalls,
+    ];
+
+    public async Task<Availability> CheckAsync(Guid guestId, string reference, string guestToken, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var plan = await PlanAsync(guestId, reference, guestToken, cancellationToken);
+            // On fait décider le domaine, sans rien enregistrer : la règle
+            // « personne de service » reste écrite à un seul endroit.
+            _ = plan.Start(guestId);
+            return new Availability(true, null);
+        }
+        catch (RuleException rule) when (UnavailabilityReasons.Contains(rule.Code))
+        {
+            return new Availability(false, rule.Code);
+        }
+    }
+
+    public async Task<(GuestCall Call, MediaAccess Media)> StartAsync(Guid guestId, string reference, string guestToken, CancellationToken cancellationToken)
+    {
+        var plan = await PlanAsync(guestId, reference, guestToken, cancellationToken);
+        var call = plan.Start(guestId);
+
+        db.GuestCalls.Add(call);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException error) when (IsOngoingCallConflict(error))
+        {
+            // Double appui très rapide : les deux requêtes sont passées par
+            // la vérification, la base n'en a gardé qu'une.
+            throw new RuleException(RuleCode.CallInProgress, "Un appel est déjà en cours pour ce séjour.");
+        }
+
+        var ringingLine = call.Stage == RingStage.Primary ? plan.Line : plan.Backup!;
+        await notifier.RingAsync(call, ringingLine.Name, call.Rings.Select(r => r.EmployeeId));
+        metrics.CallStarted();
+        return (call, media.ForGuest(call));
+    }
+
+    public async Task<GuestCall> GetAsync(Guid guestId, Guid callId, CancellationToken cancellationToken) =>
+        await db.GuestCalls.AsNoTracking().SingleOrDefaultAsync(c => c.Id == callId && c.CallerId == guestId, cancellationToken)
+        ?? throw CallNotFound();
+
+    public Task<List<GuestCall>> ListForStayAsync(Guid guestId, string reference, CancellationToken cancellationToken) =>
+        db.GuestCalls.AsNoTracking()
+            .Where(c => c.CallerId == guestId && c.ReservationReference == reference)
+            .OrderByDescending(c => c.CreatedAt)
+            .Take(50)
+            .ToListAsync(cancellationToken);
+
+    public async Task<GuestCall> HangUpAsync(Guid guestId, Guid callId, CancellationToken cancellationToken)
+    {
+        var (call, wasRinging, wasAnswered, stillRinging) = await ConflictRetry.RunAsync(db, async () =>
+        {
+            var call = await db.GuestCalls.Include(c => c.Rings)
+                .SingleOrDefaultAsync(c => c.Id == callId && c.CallerId == guestId, cancellationToken)
+                ?? throw CallNotFound();
+            var wasRinging = call.Status == CallStatus.Ringing;
+            var wasAnswered = call.Status == CallStatus.Answered;
+            var stillRinging = call.Rings.Where(r => r.DeclinedAt is null).Select(r => r.EmployeeId).ToList();
+
+            call.HangUpByCaller(guestId, clock.GetUtcNow());
+            await db.SaveChangesAsync(cancellationToken);
+            return (call, wasRinging, wasAnswered, stillRinging);
+        });
+
+        if (wasRinging)
+        {
+            await notifier.StopRingingAsync(call, stillRinging);
+        }
+        else if (wasAnswered)
+        {
+            await notifier.EndedAsync(call);
+        }
+        return call;
+    }
+
+    /// <summary>Tout ce qu'il faut savoir avant de faire sonner, règles vérifiées.</summary>
+    private sealed record CallPlan(
+        StayContext Stay,
+        CallLine Line,
+        IReadOnlyList<Guid> LineTargets,
+        CallLine? Backup,
+        IReadOnlyList<Guid> BackupTargets,
+        DateTimeOffset Now)
+    {
+        public GuestCall Start(Guid guestId) => GuestCall.Start(
+            Stay, Line, guestId, LineTargets, BackupTargets, Backup?.RingTimeout ?? CallLine.DefaultRingTimeout, Now);
+    }
+
+    private async Task<CallPlan> PlanAsync(Guid guestId, string reference, string guestToken, CancellationToken cancellationToken)
+    {
+        var now = clock.GetUtcNow();
+
+        var stay = await stays.FindForGuestAsync(reference, guestToken, cancellationToken)
+            ?? throw new RuleException(RuleCode.StayNotFound, "Réservation introuvable.");
+
+        if (!ContactWindow.IsOpen(stay, now))
+        {
+            throw new RuleException(RuleCode.OutsideContactWindow,
+                $"Vous pourrez appeler l'hôtel à partir de {ContactWindow.DaysBeforeArrival} jours avant votre arrivée, et jusqu'à votre départ.");
+        }
+
+        var line = await db.CallLines.Include(l => l.Members)
+            .SingleOrDefaultAsync(l => l.EstablishmentId == stay.EstablishmentId && l.IsGuestEntry, cancellationToken)
+            ?? throw new RuleException(RuleCode.NoGuestLine, "Cet hôtel ne prend pas encore les appels dans l'application.");
+
+        var since = now - CallLimits.AttemptsWindow;
+        var recentAttempts = await db.GuestCalls.CountAsync(c => c.CallerId == guestId && c.CreatedAt >= since, cancellationToken);
+        var hasOngoing = await db.GuestCalls.AnyAsync(
+            c => c.ReservationReference == stay.Reference && (c.Status == CallStatus.Ringing || c.Status == CallStatus.Answered),
+            cancellationToken);
+        CallLimits.EnsureCanStart(recentAttempts, hasOngoing);
+
+        var lineTargets = await targets.OnDutyAsync(line, now, cancellationToken);
+        var backup = await targets.LineAsync(stay.EstablishmentId, line.BackupLineId, cancellationToken);
+        var backupTargets = await targets.OnDutyAsync(backup, now, cancellationToken);
+
+        return new CallPlan(stay, line, lineTargets, backup, backupTargets, now);
+    }
+
+    private static bool IsOngoingCallConflict(DbUpdateException error) =>
+        error.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } postgres
+        && postgres.ConstraintName == "ux_guest_call_one_ongoing_per_reservation";
+
+    private static RuleException CallNotFound() => new(RuleCode.CallNotFound, "Appel introuvable.");
+}

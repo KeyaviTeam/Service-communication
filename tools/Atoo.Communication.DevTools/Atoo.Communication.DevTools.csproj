@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!--
+    Outils de DÉVELOPPEMENT uniquement : faux service Réservation, jetons de
+    test, scénario de démonstration. Ce projet n'est référencé par aucun autre
+    et n'est jamais copié dans l'image Docker (un test le vérifie).
+  -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <!--
+      Même coffre de secrets locaux que le service : le secret JWT de
+      développement n'est saisi qu'une fois, et les jetons fabriqués ici sont
+      signés avec exactement celui que le service vérifie.
+    -->
+    <UserSecretsId>26c0c26f-5ca7-4195-9fcf-a3b69f763e63</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.15" />
+  </ItemGroup>
+
+</Project>

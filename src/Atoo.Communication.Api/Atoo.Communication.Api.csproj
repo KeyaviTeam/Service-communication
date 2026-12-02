@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- Framework, nullabilité et analyse : voir Directory.Build.props à la racine. -->
+  <PropertyGroup>
+    <UserSecretsId>26c0c26f-5ca7-4195-9fcf-a3b69f763e63</UserSecretsId>
+  </PropertyGroup>
+
+  <!-- Versions exactes : une mise à jour est une décision, pas un hasard de restauration. -->
+  <ItemGroup>
+    <PackageReference Include="EFCore.NamingConventions" Version="10.0.1" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
+  </ItemGroup>
+
+  <!-- Les tests vérifient aussi des réglages internes (filtre d'index, configuration de la base). -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Atoo.Communication.Tests" />
+    <!-- Règles et erreurs communes aux appels et aux messages. -->
+    <Using Include="Atoo.Communication.Api.Common" />
+  </ItemGroup>
+
+</Project>

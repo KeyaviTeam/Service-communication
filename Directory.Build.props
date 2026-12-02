@@ -1,0 +1,24 @@
+<Project>
+  <!--
+    Réglages communs à tous les projets du dépôt.
+
+    Sans relecture humaine, c'est le compilateur qui joue le rôle du relecteur
+    vigilant : tout avertissement devient une erreur, et l'analyse de code est
+    activée. Un oubli (référence nulle, await manquant…) casse la build au lieu
+    de partir en production.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!-- Builds reproductibles : mêmes sources, mêmes binaires. -->
+    <Deterministic>true</Deterministic>
+    <!-- Un paquet NuGet avec une faille connue fait échouer la restauration. -->
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <NuGetAuditLevel>low</NuGetAuditLevel>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,11 @@
+root = true
+
+[*.cs]
+indent_style = space
+indent_size = 4
+charset = utf-8
+
+# Migrations : code généré par « dotnet ef », jamais retouché à la main.
+# Les règles d'analyse ne s'y appliquent pas ; on relit le SQL produit.
+[**/Persistence/Migrations/*.cs]
+generated_code = true

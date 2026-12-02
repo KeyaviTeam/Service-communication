@@ -1,0 +1,33 @@
+# Image du service Communication.
+#
+# Deux étapes : on compile avec le SDK complet, puis on ne garde que le
+# runtime ASP.NET. L'image finale ne contient ni compilateur ni code source.
+
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+
+# Restauration d'abord, seule : tant que les .csproj ne changent pas, Docker
+# réutilise cette couche et la reconstruction est bien plus rapide.
+COPY global.json Directory.Build.props ./
+COPY src/Atoo.Communication.Api/Atoo.Communication.Api.csproj src/Atoo.Communication.Api/
+RUN dotnet restore src/Atoo.Communication.Api/Atoo.Communication.Api.csproj
+
+COPY src/ src/
+RUN dotnet publish src/Atoo.Communication.Api/Atoo.Communication.Api.csproj \
+    --configuration Release --no-restore --output /app
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+WORKDIR /app
+COPY --from=build /app ./
+
+# Jamais en root : l'image officielle fournit l'utilisateur « app ». Une
+# faille dans le service ne donnerait pas la main sur le conteneur entier.
+USER $APP_UID
+
+# Port HTTP interne. Le HTTPS est assuré par le reverse proxy du VPS, devant.
+ENV ASPNETCORE_HTTP_PORTS=8080
+EXPOSE 8080
+
+# Le secret JWT n'est PAS dans l'image : il est fourni au lancement
+# (variable d'environnement Atoo__Jwt__Secret).
+ENTRYPOINT ["dotnet", "Atoo.Communication.Api.dll"]
