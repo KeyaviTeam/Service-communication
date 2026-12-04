@@ -1,7 +1,7 @@
 # Contrat — Appels dans l'application
 
 > Document de référence pour les équipes Client (mobile), Business (web),
-> Authentification et Réservation. Il décrit ce que le service Communication
+> Hébergement (droits du personnel, réservations). Il décrit ce que le service Communication
 > expose et ce qu'il attend des autres services.
 >
 > Statut : **implémenté** (routage par lignes validé). Toute évolution
@@ -68,14 +68,15 @@ réservation est active (ni annulée, ni refusée, ni expirée).
 
 Préfixe commun : `/api/v1/communication`. Corps et réponses en JSON ; les
 états (`Ringing`, `Answered`, `Missed`…) sont écrits **en toutes lettres**.
-Erreurs au format `application/problem+json` (RFC 7807), avec un champ
-`code` stable (section 7) et un `title` lisible, déjà rédigé pour être montré.
+Erreurs au format commun des services Atoo (JSON : `code` stable, section 7,
+et `message` déjà rédigé pour être montré, plus `status`, `path`, `traceId`…).
+Chaque réponse porte l'en-tête `X-Trace-Id`, à citer au support.
 
 Qui appelle est lu **dans le jeton**, jamais dans l'URL ou le corps. Un
 appel, une ligne ou un poste d'un autre hôtel (ou d'un autre voyageur)
 répond `404`, jamais `403` : on n'apprend pas à un curieux qu'il existe.
 
-### Voyageur (jeton `CLIENT`)
+### Voyageur (jeton Keycloak du realm `client`, rôle `client`)
 
 | Méthode | Route | Rôle | Réponse |
 | --- | --- | --- | --- |
@@ -86,12 +87,19 @@ répond `404`, jamais `403` : on n'apprend pas à un curieux qu'il existe.
 | `POST` | `/client/calls/{callId}/hangup` | Raccrocher (ou annuler s'il sonne encore). | appel |
 
 `reference` : lettres, chiffres, `-` et `_`, 64 caractères au plus. Sinon
-`400 INVALID_REQUEST`, avant tout appel au service Réservation.
+`400 INVALID_REQUEST`, avant toute lecture de la base.
 
 Un appel vu par le voyageur ne contient **aucun identifiant d'employé** :
 il parle à « la réception », pas à une personne qu'on pourrait cibler.
 
-### Hôtel (jeton `EMPLOYEE` avec `establishmentPublicId`)
+### Hôtel (jeton Keycloak du realm `business`, rôle `hotel-staff`)
+
+Chaque requête dit pour quel hôtel elle agit : en-tête
+`X-Establishment-Id: <UUID public de l'hôtel>`. Le service vérifie que
+l'employé y travaille et qu'il a la permission de la route, d'après les
+droits reçus d'Hébergement (`staff.access.updated`). Sinon `403` avec
+`ESTABLISHMENT_REQUIRED`, `ESTABLISHMENT_ACCESS_DENIED` ou
+`INSUFFICIENT_PERMISSION`.
 
 | Méthode | Route | Rôle | Permission |
 | --- | --- | --- | --- |
@@ -113,8 +121,8 @@ il parle à « la réception », pas à une personne qu'on pourrait cibler.
 | `POST` | `/hotel/devices` | Enregistrer : `{ label }`. Réponse : `{ device, secret }`. | `calls.manage` |
 | `DELETE` | `/hotel/devices/{id}` | Révoquer. Coupe aussitôt le service ouvert sur ce poste. | `calls.manage` |
 
-Le propriétaire de l'hôtel (`isOwner: true`) a toutes les permissions,
-comme côté Spring.
+Le propriétaire de l'hôtel (`owner: true` dans ses droits) a toutes les
+permissions.
 
 **Prise de service.** L'appareil envoie deux en-têtes, reçus une seule fois
 à l'enregistrement du poste et rangés dans son stockage sécurisé :
@@ -135,7 +143,10 @@ poste clôt le précédent : un employé ne sonne que sur un poste à la fois.
 
 Connexion avec le même jeton d'accès : en-tête `Authorization`, ou paramètre
 `access_token` dans l'URL (navigateurs, WebSocket). Ce paramètre n'est
-accepté **que sur `/hubs/communication`**, jamais sur l'API. Le même canal
+accepté **que sur `/hubs/communication`**, jamais sur l'API. Un employé
+donne aussi son hôtel : `?establishmentId=<UUID>` (pas d'en-tête possible
+sur un WebSocket) ; il n'entre qu'avec `calls.answer` ou `messages.reply` sur
+cet hôtel. La connexion est fermée quand le jeton expire. Le même canal
 porte les messages ([contrat-messages.md](contrat-messages.md)).
 
 Le canal va dans un seul sens : le serveur prévient, les applications
@@ -165,35 +176,36 @@ ni partage d'écran, ni canal de données. L'employé apparaît sous le nom
 
 ### Authentification
 
-- Jetons d'accès vérifiables par ce service (aujourd'hui HS256 + secret
-  partagé ; **recommandé : RS256 + clé publique**, et une audience).
-- **Dans le jeton employé : l'identifiant public de l'hôtel**
-  (`establishmentPublicId`, UUID) et l'identifiant public de l'employé
-  (`sub`, UUID). Entre services, on n'échange que des identifiants publics,
-  jamais les identifiants internes d'une base. **Sans ce claim, un employé
-  ne peut rien faire ici.**
-- Deux permissions dans `permissions` : `calls.answer` (décrocher, prendre
-  son service) et `calls.manage` (configurer lignes et postes).
+- **Identité** : jetons Keycloak (atoo-infra), vérifiés ici avec les clés
+  publiques des realms. Rien à ajouter dans les jetons.
+- **Droits du personnel** (Hébergement, message `staff.access.updated`) : les
+  permissions `calls.answer` (décrocher, prendre son service) et
+  `calls.manage` (configurer lignes et postes), par hôtel. Voir
+  [notes-equipes/auth.md](notes-equipes/auth.md).
 
-### Réservation
+### Réservations (Hébergement, par messages)
 
-`GET /api/v1/booking/reservations/{reference}` (chemin réglable), appelé
-**avec le jeton du voyageur**, qui renvoie le séjour **seulement s'il lui
-appartient** (sinon `404` ou `403`, traités de la même façon) :
+Le service ne demande rien à Réservation au moment de l'appel : il tient sa
+propre copie des séjours d'après les messages de la file
+`communication.reservation-events` (exchange `atoo.reservation`,
+atoo-contracts) :
 
-| Champ | Usage |
+| Message | Ce qu'il en retient |
 | --- | --- |
-| `reference` | Doit être celle demandée, sinon la réponse est rejetée. |
-| `establishmentPublicId` | Quel hôtel appeler (UUID). |
-| `guestName` | Affiché sur le poste qui sonne. |
-| `checkIn`, `checkOut` | Dates `AAAA-MM-JJ`, heure locale de l'hôtel. |
-| `status` | Seul `CONFIRMED` ouvre les appels (liste réglable). |
-| `roomNumber` | Facultatif, affiché sur le poste qui sonne. |
-| `timeZone` | Facultatif, fuseau IANA de l'hôtel. Défaut : `Africa/Abidjan`. |
+| `reservation.confirmed` | la réservation existe pour le voyageur : hôtel, compte (`clientSubject`), dates, nom du contact (affiché sur le poste qui sonne) |
+| `stay.checked_in` | les numéros de chambre (affichés sur le poste qui sonne) |
+| `stay.checked_out` | séjour terminé : plus d'appel |
+| `reservation.cancelled`, `rejected`, `expired` | réservation fermée : plus d'appel, conversation en lecture seule |
 
-Toute autre réponse (`401`, `5xx`, délai de 5 s dépassé, JSON incohérent)
-est traitée comme une panne : `503 RESERVATION_SERVICE_UNAVAILABLE`, jamais
-comme « réservation introuvable ».
+- Seule une réservation **confirmée** (ou dont l'arrivée est connue) ouvre
+  quoi que ce soit au voyageur. Sans compte (`clientSubject` nul), rien.
+- Les dates sont jugées à l'heure de l'hôtel : `Africa/Abidjan` par défaut
+  (aucun message ne donne encore le fuseau).
+- Messages dans le désordre : le départ et la fermeture sont définitifs ;
+  une confirmation plus ancienne que celle déjà reçue est ignorée.
+- Un message incohérent (autre hôtel ou autre référence pour une même
+  réservation, référence déjà portée par une autre, dates inversées) part en
+  file d'erreur sans rien changer.
 
 ## 7. Codes d'erreur
 
@@ -219,8 +231,7 @@ comme « réservation introuvable ».
 | `CALLBACK_NOT_AVAILABLE` | 409 | Pas de rappel à faire (pas manqué, ou déjà rappelé). |
 | `CALLBACK_ALREADY_CLAIMED` | 409 | Un collègue s'occupe déjà du rappel. |
 | `TOO_MANY_CALLS` | 429 | Trop de tentatives, réessayer plus tard. |
-| `TOO_MANY_REQUESTS` | 429 | Limite générale du compte dépassée (toutes routes). L'en-tête `Retry-After` dit dans combien de secondes réessayer. |
-| `RESERVATION_SERVICE_UNAVAILABLE` | 503 | Service Réservation en panne : réessayer. |
+| `API_RATE_LIMIT_EXCEEDED` | 429 | Limite générale du compte dépassée (toutes routes). L'en-tête `Retry-After` dit dans combien de secondes réessayer. |
 
 Cette liste est figée par un test : un code ne change pas sans que le
 contrat change avec lui.

@@ -62,12 +62,16 @@ public sealed class HttpHardeningTests(CommunicationApiFactory factory) : IClass
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", TestTokens.Client());
 
-        // Route inexistante : la réponse doit être un « problem+json »
-        // générique, lisible par n'importe quel langage.
+        // Route inexistante : la réponse suit le format commun (R6), avec un
+        // code stable et un message générique, rien sur l'installation.
         var response = await client.GetAsync("/api/v1/communication/inexistant");
+        var body = await response.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("NOT_FOUND", await response.ProblemCodeAsync());
+        Assert.DoesNotContain("Exception", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("Microsoft.", body, StringComparison.Ordinal);
     }
 
     private async Task<HttpResponseMessage> Preflight(string origin)

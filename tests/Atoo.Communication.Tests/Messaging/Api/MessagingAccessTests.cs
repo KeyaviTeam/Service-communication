@@ -31,7 +31,7 @@ public sealed class MessagingAccessTests : IDisposable
     /// <summary>Une conversation de séjour avec un message du voyageur.</summary>
     private async Task<(Guid ConversationId, Guid MessageId)> StayConversationAsync()
     {
-        var (_, reference, guest) = _scenario.Guest();
+        var (_, reference, guest) = await _scenario.GuestAsync();
         var conversation = await OpenStayAsync(guest, reference);
         var message = await SendAsync(guest, "client", conversation.Id, "Bonjour");
         return (conversation.Id, message.Id);
@@ -59,7 +59,7 @@ public sealed class MessagingAccessTests : IDisposable
     public async Task Un_autre_voyageur_ne_voit_rien_de_la_conversation()
     {
         var (conversationId, messageId) = await StayConversationAsync();
-        var (_, _, stranger) = _scenario.Guest();
+        var (_, _, stranger) = await _scenario.GuestAsync();
 
         await AssertNoAccessAsync(stranger, "client", conversationId, messageId);
         Assert.DoesNotContain(await ListAsync(stranger, "client/conversations"), c => c.Id == conversationId);
@@ -88,7 +88,7 @@ public sealed class MessagingAccessTests : IDisposable
     [Fact]
     public async Task L_hotel_ne_lit_pas_le_support_d_un_voyageur_ni_un_voyageur_celui_d_un_hotel()
     {
-        var (_, _, guest) = _scenario.Guest();
+        var (_, _, guest) = await _scenario.GuestAsync();
         var guestSupport = await (await guest.GetAsync($"{Prefix}/client/support/conversation")).ReadAsync<ConversationView>();
         var guestMessage = await SendAsync(guest, "client", guestSupport.Id, "Aide");
         using var staff = _scenario.Staff();
@@ -105,8 +105,8 @@ public sealed class MessagingAccessTests : IDisposable
     [Fact]
     public async Task Un_voyageur_n_ouvre_pas_la_conversation_d_une_reservation_qui_n_est_pas_la_sienne()
     {
-        var (_, reference, _) = _scenario.Guest();
-        var (_, _, stranger) = _scenario.Guest();
+        var (_, reference, _) = await _scenario.GuestAsync();
+        var (_, _, stranger) = await _scenario.GuestAsync();
 
         var response = await stranger.GetAsync($"{Prefix}/client/stays/{reference}/conversation");
 
@@ -127,17 +127,9 @@ public sealed class MessagingAccessTests : IDisposable
     }
 
     [Fact]
-    public async Task Un_agent_ATOO_sans_la_permission_support_est_refuse()
-    {
-        using var accountant = _scenario.Agent(permissions: ["payments.read"]);
-
-        Assert.Equal(HttpStatusCode.Forbidden, (await accountant.GetAsync($"{Prefix}/support/conversations")).StatusCode);
-    }
-
-    [Fact]
     public async Task Chaque_cote_n_entre_que_par_sa_porte()
     {
-        var (_, _, guest) = _scenario.Guest();
+        var (_, _, guest) = await _scenario.GuestAsync();
         using var staff = _scenario.Staff();
         using var agent = _scenario.Agent();
 
@@ -202,7 +194,7 @@ public sealed class MessagingAccessTests : IDisposable
     [Fact]
     public async Task Un_texte_n_est_jamais_interprete_il_revient_tel_quel()
     {
-        var (_, reference, guest) = _scenario.Guest();
+        var (_, reference, guest) = await _scenario.GuestAsync();
         var conversation = await OpenStayAsync(guest, reference);
         const string Hostile = "<script>alert(1)</script>'; DROP TABLE message; --";
 

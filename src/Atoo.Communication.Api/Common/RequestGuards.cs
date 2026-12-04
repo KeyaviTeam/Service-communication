@@ -1,5 +1,4 @@
 using Atoo.Communication.Api.Calls.Application;
-using Microsoft.AspNetCore.Authentication;
 
 namespace Atoo.Communication.Api.Common;
 
@@ -7,19 +6,11 @@ namespace Atoo.Communication.Api.Common;
 internal static class RequestGuards
 {
     /// <summary>
-    /// La référence part dans l'URL d'un autre service : on la refuse si elle
-    /// contient autre chose que lettres, chiffres, « - » et « _ ».
+    /// Une référence hors format (autre chose que lettres, chiffres, « - » et
+    /// « _ ») est refusée avant toute lecture de la base.
     /// </summary>
     public static string ValidReference(string reference) =>
         StayReference.IsValid(reference)
             ? reference
             : throw new RuleException(RuleCode.InvalidRequest, "Référence de réservation invalide.");
-
-    /// <summary>
-    /// Le jeton du voyageur, transmis tel quel au service Réservation : c'est
-    /// lui qui vérifie que la réservation appartient bien à ce voyageur.
-    /// </summary>
-    public static async Task<string> GuestTokenAsync(HttpContext http) =>
-        await http.GetTokenAsync("access_token")
-        ?? throw new InvalidOperationException("Jeton d'accès non conservé : SaveToken doit rester actif.");
 }

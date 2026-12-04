@@ -70,15 +70,27 @@ internal sealed class HotelScenario(CallsApi api)
         return device;
     }
 
-    /// <summary>Un voyageur avec une réservation dans cet hôtel, arrivé aujourd'hui.</summary>
-    public (Guid GuestId, string Reference, HttpClient Client) Guest(DateTimeOffset now, int arrivalInDays = 0, bool isActive = true)
+    /// <summary>
+    /// Un voyageur avec une réservation confirmée dans cet hôtel, par de vrais
+    /// messages d'Hébergement : <c>reservation.confirmed</c>, puis
+    /// <c>stay.checked_in</c> (chambre 204) s'il arrive aujourd'hui.
+    /// </summary>
+    public async Task<(Guid GuestId, string Reference, HttpClient Client)> GuestAsync(DateTimeOffset now, int arrivalInDays = 0)
     {
-        var guestId = Guid.NewGuid();
-        var reference = $"ATOO-{Guid.NewGuid():N}"[..20];
+        var (guestId, reservationId) = (Guid.NewGuid(), Guid.NewGuid());
+        var reference = $"ATOO-{Guid.NewGuid():N}"[..20].ToUpperInvariant();
         var today = DateOnly.FromDateTime(now.UtcDateTime);
-        api.Stays.Add(guestId, new StayContext(
-            reference, HotelId, "Mariam Koné", "204",
-            today.AddDays(arrivalInDays), today.AddDays(arrivalInDays + 2), isActive, TimeZoneInfo.Utc));
+        var (checkIn, checkOut) = (today.AddDays(arrivalInDays), today.AddDays(arrivalInDays + 2));
+
+        await api.PublishAsync("reservation.confirmed", TestMessages.Confirmed(reservationId, reference, HotelId, guestId, checkIn, checkOut));
+        if (arrivalInDays == 0)
+        {
+            await api.PublishAsync("stay.checked_in", TestMessages.CheckedIn(reservationId, reference, HotelId, guestId, checkOut, "204"));
+        }
+        LastReservationId = reservationId;
         return (guestId, reference, api.ClientFor(TestTokens.Client(guestId.ToString())));
     }
+
+    /// <summary>La réservation du dernier voyageur créé (pour lui envoyer d'autres messages).</summary>
+    public Guid LastReservationId { get; private set; }
 }

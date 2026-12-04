@@ -84,7 +84,7 @@ public static class RequestLimits
         AutoReplenishment = true,
     };
 
-    /// <summary>Même format que les autres refus : <c>problem+json</c> avec un code stable.</summary>
+    /// <summary>Même format que les autres refus : le corps d'erreur commun, avec un code stable.</summary>
     private static async ValueTask RejectAsync(OnRejectedContext context, CancellationToken cancellationToken)
     {
         var http = context.HttpContext;
@@ -94,16 +94,7 @@ public static class RequestLimits
             http.Response.Headers.RetryAfter = Math.Ceiling(retryAfter.TotalSeconds).ToString(CultureInfo.InvariantCulture);
         }
 
-        var problems = http.RequestServices.GetRequiredService<IProblemDetailsService>();
-        await problems.WriteAsync(new ProblemDetailsContext
-        {
-            HttpContext = http,
-            ProblemDetails =
-            {
-                Status = StatusCodes.Status429TooManyRequests,
-                Title = "Trop de requêtes : patientez quelques secondes.",
-                Extensions = { ["code"] = RuleProblemHandler.CodeOf(RuleCode.TooManyRequests) },
-            },
-        });
+        await ApiErrors.WriteAsync(http, StatusCodes.Status429TooManyRequests,
+            ApiExceptionHandler.CodeOf(RuleCode.ApiRateLimitExceeded), "Trop de requêtes : patientez quelques secondes.");
     }
 }

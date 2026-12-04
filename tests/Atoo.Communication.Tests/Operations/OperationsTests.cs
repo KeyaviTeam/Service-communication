@@ -57,7 +57,7 @@ public sealed class OperationsTests
         var refused = await guest.GetAsync(Session);
 
         Assert.Equal(HttpStatusCode.TooManyRequests, refused.StatusCode);
-        Assert.Equal("TOO_MANY_REQUESTS", await refused.ProblemCodeAsync());
+        Assert.Equal("API_RATE_LIMIT_EXCEEDED", await refused.ProblemCodeAsync());
         Assert.True(refused.Headers.RetryAfter?.Delta > TimeSpan.Zero, "L'appli doit savoir quand réessayer.");
     }
 
@@ -66,7 +66,7 @@ public sealed class OperationsTests
     {
         using var api = new LimitedApi();
         using var noisy = As(api, TestTokens.Client(Guid.NewGuid().ToString()));
-        using var other = As(api, TestTokens.Employee(subject: Guid.NewGuid().ToString()));
+        using var other = As(api, TestTokens.Employee(subject: Guid.NewGuid().ToString()).Token);
 
         for (var i = 0; i <= LimitedApi.Limit; i++)
         {

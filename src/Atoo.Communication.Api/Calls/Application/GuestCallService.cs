@@ -31,11 +31,11 @@ public sealed class GuestCallService(
         RuleCode.TooManyCalls,
     ];
 
-    public async Task<Availability> CheckAsync(Guid guestId, string reference, string guestToken, CancellationToken cancellationToken)
+    public async Task<Availability> CheckAsync(Guid guestId, string reference, CancellationToken cancellationToken)
     {
         try
         {
-            var plan = await PlanAsync(guestId, reference, guestToken, cancellationToken);
+            var plan = await PlanAsync(guestId, reference, cancellationToken);
             // On fait décider le domaine, sans rien enregistrer : la règle
             // « personne de service » reste écrite à un seul endroit.
             _ = plan.Start(guestId);
@@ -47,9 +47,9 @@ public sealed class GuestCallService(
         }
     }
 
-    public async Task<(GuestCall Call, MediaAccess Media)> StartAsync(Guid guestId, string reference, string guestToken, CancellationToken cancellationToken)
+    public async Task<(GuestCall Call, MediaAccess Media)> StartAsync(Guid guestId, string reference, CancellationToken cancellationToken)
     {
-        var plan = await PlanAsync(guestId, reference, guestToken, cancellationToken);
+        var plan = await PlanAsync(guestId, reference, cancellationToken);
         var call = plan.Start(guestId);
 
         db.GuestCalls.Add(call);
@@ -121,11 +121,11 @@ public sealed class GuestCallService(
             Stay, Line, guestId, LineTargets, BackupTargets, Backup?.RingTimeout ?? CallLine.DefaultRingTimeout, Now);
     }
 
-    private async Task<CallPlan> PlanAsync(Guid guestId, string reference, string guestToken, CancellationToken cancellationToken)
+    private async Task<CallPlan> PlanAsync(Guid guestId, string reference, CancellationToken cancellationToken)
     {
         var now = clock.GetUtcNow();
 
-        var stay = await stays.FindForGuestAsync(reference, guestToken, cancellationToken)
+        var stay = await stays.FindForGuestAsync(guestId, reference, cancellationToken)
             ?? throw new RuleException(RuleCode.StayNotFound, "Réservation introuvable.");
 
         if (!ContactWindow.IsOpen(stay, now))

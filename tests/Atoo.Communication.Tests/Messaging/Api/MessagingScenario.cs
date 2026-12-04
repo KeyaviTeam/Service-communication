@@ -23,12 +23,14 @@ internal sealed class MessagingScenario(CallsApi api)
     public HttpClient Staff(Guid? employeeId = null, string[]? permissions = null) => api.ClientFor(TestTokens.Employee(
         HotelId.ToString(), permissions ?? [AtooPermissions.MessagesReply], subject: (employeeId ?? Guid.NewGuid()).ToString()));
 
-    /// <summary>Un agent ATOO, par défaut autorisé au support.</summary>
-    public HttpClient Agent(Guid? agentId = null, string[]? permissions = null) => api.ClientFor(TestTokens.Backoffice(
-        permissions ?? [AtooPermissions.SupportConversations], (agentId ?? Guid.NewGuid()).ToString()));
+    /// <summary>Un agent ATOO du back-office (rôle atoo-admin) : admis au support.</summary>
+    public HttpClient Agent(Guid? agentId = null) => api.ClientFor(TestTokens.AtooAgent((agentId ?? Guid.NewGuid()).ToString()));
 
     /// <summary>Un voyageur avec une réservation dans cet hôtel (arrivée aujourd'hui, départ dans 2 jours).</summary>
-    public (Guid GuestId, string Reference, HttpClient Client) Guest() => _hotel.Guest(api.Clock.GetUtcNow());
+    public Task<(Guid GuestId, string Reference, HttpClient Client)> GuestAsync(int arrivalInDays = 0) => _hotel.GuestAsync(api.Clock.GetUtcNow(), arrivalInDays);
+
+    /// <summary>La réservation du dernier voyageur créé.</summary>
+    public Guid LastReservationId => _hotel.LastReservationId;
 
     /// <summary>Le voyageur ouvre la conversation de son séjour.</summary>
     public static async Task<ConversationView> OpenStayAsync(HttpClient guest, string reference)

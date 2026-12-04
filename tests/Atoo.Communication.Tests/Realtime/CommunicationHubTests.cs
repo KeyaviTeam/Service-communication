@@ -13,12 +13,19 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Atoo.Communication.Tests.Realtime;
 
 /// <summary>
-/// Le canal temps réel : il faut un jeton valide, chacun ne reçoit que ce
-/// qui le concerne, et les applications ne peuvent rien y envoyer.
+/// Le canal temps réel : il faut un jeton valide, un employé doit avoir les
+/// droits sur l'hôtel qu'il désigne, chacun ne reçoit que ce qui le concerne,
+/// et les applications ne peuvent rien y envoyer.
 /// </summary>
-public sealed class CommunicationHubTests(CommunicationApiFactory factory) : IClassFixture<CommunicationApiFactory>
+[Collection(PostgresTestGroup.Name)]
+public sealed class CommunicationHubTests(PostgresFixture database) : IDisposable
 {
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
+
+    /// <summary>Vraie base : les droits d'un employé sur l'hôtel désigné y sont lus.</summary>
+    private readonly CallsApi _api = new(database);
+
+    public void Dispose() => _api.Dispose();
 
     /// <summary>
     /// Connexion par l'en-tête Authorization (long polling : le serveur de
@@ -26,9 +33,9 @@ public sealed class CommunicationHubTests(CommunicationApiFactory factory) : ICl
     /// </summary>
     private HubConnection Connect(string? token, string query = "") =>
         new HubConnectionBuilder()
-            .WithUrl(new Uri(factory.Server.BaseAddress, AtooAuthentication.RealtimePath + query), options =>
+            .WithUrl(new Uri(_api.Server.BaseAddress, KeycloakAuthentication.RealtimePath + query), options =>
             {
-                options.HttpMessageHandlerFactory = _ => factory.Server.CreateHandler();
+                options.HttpMessageHandlerFactory = _ => _api.Server.CreateHandler();
                 options.Transports = HttpTransportType.LongPolling;
                 if (token is not null)
                 {
@@ -39,71 +46,140 @@ public sealed class CommunicationHubTests(CommunicationApiFactory factory) : ICl
             .AddJsonProtocol(json => json.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()))
             .Build();
 
+    /// <summary>
+    /// Connexion d'un employé : ses droits enregistrés, l'hôtel dans l'URL,
+    /// comme le fait un navigateur (pas d'en-tête possible sur un WebSocket).
+    /// </summary>
+    private HubConnection ConnectStaff(TestStaff staff, string? hotelInUrl = null)
+    {
+        _api.Grant(staff);
+        var hotel = hotelInUrl ?? staff.Hotel;
+        return Connect(staff.Token, hotel is null ? "" : $"?establishmentId={hotel}");
+    }
+
+    private static TestStaff Employee(Guid? hotel, Guid subject, string[]? permissions = null, bool isOwner = false) =>
+        TestTokens.Employee(hotel?.ToString(), permissions, isOwner, subject.ToString());
+
     private Task SendToGroupAsync(string group, Guid callId) =>
-        factory.Services.GetRequiredService<IHubContext<CommunicationHub>>().Clients.Group(group)
+        _api.Services.GetRequiredService<IHubContext<CommunicationHub>>().Clients.Group(group)
             .SendAsync(CallEvents.StopRinging, new CallStateEvent(callId, CallStatus.Cancelled));
+
+    /// <summary>Les identifiants d'appel reçus par une connexion.</summary>
+    private sealed class Inbox
+    {
+        private readonly List<Guid> _received = [];
+
+        public Inbox(HubConnection connection) => connection.On<CallStateEvent>(CallEvents.StopRinging, e =>
+        {
+            lock (_received)
+            {
+                _received.Add(e.CallId);
+            }
+        });
+
+        public bool Has(Guid callId)
+        {
+            lock (_received)
+            {
+                return _received.Contains(callId);
+            }
+        }
+
+        public bool IsEmpty
+        {
+            get { lock (_received) { return _received.Count == 0; } }
+        }
+
+        public async Task WaitForAsync(Guid callId)
+        {
+            var deadline = DateTime.UtcNow + Patience;
+            while (!Has(callId))
+            {
+                Assert.True(DateTime.UtcNow < deadline, "Événement attendu non reçu à temps.");
+                await Task.Delay(50);
+            }
+        }
+    }
+
+    /// <summary>
+    /// SignalR répond au client AVANT d'avoir fini <c>OnConnectedAsync</c>
+    /// (l'entrée dans les groupes) : un envoi juste après <c>StartAsync</c>
+    /// peut partir trop tôt. On envoie des sondes au groupe jusqu'à ce que la
+    /// connexion en reçoive une : elle est alors dans ses groupes.
+    /// </summary>
+    private async Task WarmUpAsync(string group, Inbox target)
+    {
+        var deadline = DateTime.UtcNow + Patience;
+        while (target.IsEmpty)
+        {
+            Assert.True(DateTime.UtcNow < deadline, "Connexion jamais prête.");
+            await SendToGroupAsync(group, Guid.NewGuid());
+            await Task.Delay(50);
+        }
+    }
+
+    private static async Task AssertRefusedAsync(HubConnection connection, HttpStatusCode expected)
+    {
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => connection.StartAsync());
+        Assert.Equal(expected, error.StatusCode);
+    }
 
     [Fact]
     public async Task Sans_jeton_la_connexion_est_refusee()
     {
         await using var connection = Connect(token: null);
 
-        var error = await Assert.ThrowsAsync<HttpRequestException>(() => connection.StartAsync());
-        Assert.Equal(HttpStatusCode.Unauthorized, error.StatusCode);
+        await AssertRefusedAsync(connection, HttpStatusCode.Unauthorized);
     }
 
     [Fact]
     public async Task Un_jeton_falsifie_est_refuse()
     {
-        await using var connection = Connect(TestTokens.Sign(TestTokens.ClientClaims(), secret: new string('x', 48)));
+        await using var connection = Connect(TestTokens.Sign(TestTokens.GuestClaims(), TestTokens.UnknownKey));
 
-        var error = await Assert.ThrowsAsync<HttpRequestException>(() => connection.StartAsync());
-        Assert.Equal(HttpStatusCode.Unauthorized, error.StatusCode);
+        await AssertRefusedAsync(connection, HttpStatusCode.Unauthorized);
     }
 
     [Fact]
-    public async Task Le_jeton_dans_l_URL_est_accepte_pour_le_canal_temps_reel()
+    public async Task Le_jeton_dans_l_URL_est_accepte_pour_le_canal_temps_reel_seulement()
     {
         // Les navigateurs ne peuvent pas poser d'en-tête sur un WebSocket :
         // SignalR passe alors le jeton dans l'URL, uniquement pour ce canal.
         await using var connection = Connect(token: null, query: $"?access_token={TestTokens.Client()}");
-
         await connection.StartAsync();
-
         Assert.Equal(HubConnectionState.Connected, connection.State);
-    }
 
-    [Fact]
-    public async Task Le_jeton_dans_l_URL_est_ignore_sur_l_API()
-    {
-        // Ailleurs, un jeton dans l'URL finirait dans les journaux et
-        // l'historique : on ne l'accepte pas.
-        using var http = factory.CreateClient();
-
+        // Ailleurs, un jeton dans l'URL finirait dans les journaux : refusé.
+        using var http = _api.CreateClient();
         var response = await http.GetAsync($"/api/v1/communication/session?access_token={TestTokens.Client()}");
-
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     [Fact]
-    public async Task Chaque_employe_ne_recoit_que_ce_qui_lui_est_adresse()
+    public async Task Chaque_employe_ne_recoit_que_ses_appels_et_seulement_pour_l_hotel_designe()
     {
-        var (awa, brice) = (Guid.NewGuid(), Guid.NewGuid());
-        await using var awaConnection = Connect(TestTokens.Employee(subject: awa.ToString()));
-        await using var briceConnection = Connect(TestTokens.Employee(subject: brice.ToString()));
-        var awaReceived = new TaskCompletionSource<CallStateEvent>();
-        var briceReceived = new TaskCompletionSource<CallStateEvent>();
-        awaConnection.On<CallStateEvent>(CallEvents.StopRinging, e => awaReceived.TrySetResult(e));
-        briceConnection.On<CallStateEvent>(CallEvents.StopRinging, e => briceReceived.TrySetResult(e));
-        await awaConnection.StartAsync();
-        await briceConnection.StartAsync();
+        var (hotel, otherHotel, awa, brice) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        await using var awaConnection = ConnectStaff(Employee(hotel, awa));
+        await using var briceConnection = ConnectStaff(Employee(hotel, brice));
+        // Awa travaille aussi dans un autre hôtel, connectée pour celui-là ailleurs.
+        await using var awaElsewhere = ConnectStaff(Employee(otherHotel, awa));
+        var toAwa = new Inbox(awaConnection);
+        var toBrice = new Inbox(briceConnection);
+        var toAwaElsewhere = new Inbox(awaElsewhere);
+        foreach (var connection in new[] { awaConnection, briceConnection, awaElsewhere })
+        {
+            await connection.StartAsync();
+        }
+        await WarmUpAsync(HubGroups.Employee(hotel, awa), toAwa);
+        await WarmUpAsync(HubGroups.Employee(otherHotel, awa), toAwaElsewhere);
 
         var callId = Guid.NewGuid();
-        await SendToGroupAsync(HubGroups.Employee(awa), callId);
+        await SendToGroupAsync(HubGroups.Employee(hotel, awa), callId);
 
-        Assert.Equal(callId, (await awaReceived.Task.WaitAsync(Patience)).CallId);
+        await toAwa.WaitForAsync(callId);
         await Task.Delay(TimeSpan.FromMilliseconds(300));
-        Assert.False(briceReceived.Task.IsCompleted);
+        Assert.True(toBrice.IsEmpty);
+        Assert.False(toAwaElsewhere.Has(callId));
     }
 
     [Fact]
@@ -111,51 +187,66 @@ public sealed class CommunicationHubTests(CommunicationApiFactory factory) : ICl
     {
         var guest = Guid.NewGuid();
         await using var connection = Connect(TestTokens.Client(guest.ToString()));
-        var received = new List<Guid>();
-        var first = new TaskCompletionSource();
-        connection.On<CallStateEvent>(CallEvents.StopRinging, e =>
-        {
-            lock (received)
-            {
-                received.Add(e.CallId);
-            }
-            first.TrySetResult();
-        });
+        var inbox = new Inbox(connection);
         await connection.StartAsync();
+        await WarmUpAsync(HubGroups.Guest(guest), inbox);
 
         // Même identifiant, mais groupe employé : il ne doit pas l'entendre.
         var forEmployee = Guid.NewGuid();
+        await SendToGroupAsync(HubGroups.Employee(Guid.Parse(TestTokens.HotelPublicId), guest), forEmployee);
         var forGuest = Guid.NewGuid();
-        await SendToGroupAsync(HubGroups.Employee(guest), forEmployee);
         await SendToGroupAsync(HubGroups.Guest(guest), forGuest);
 
-        await first.Task.WaitAsync(Patience);
+        await inbox.WaitForAsync(forGuest);
         await Task.Delay(TimeSpan.FromMilliseconds(300));
-        lock (received)
-        {
-            Assert.Equal([forGuest], received);
-        }
+        Assert.False(inbox.Has(forEmployee));
     }
 
     [Fact]
-    public async Task Un_agent_ATOO_ou_un_employe_sans_hotel_est_deconnecte()
+    public async Task Un_agent_ATOO_rejoint_le_support_et_rien_d_autre()
     {
-        var backoffice = new Dictionary<string, object>(TestTokens.ClientClaims()) { ["principalType"] = "BACKOFFICE" };
-        foreach (var token in new[] { TestTokens.Sign(backoffice), TestTokens.Employee(hotelPublicId: null) })
-        {
-            await using var connection = Connect(token);
-            var closed = new TaskCompletionSource();
-            connection.Closed += _ =>
-            {
-                closed.TrySetResult();
-                return Task.CompletedTask;
-            };
+        await using var connection = Connect(TestTokens.AtooAgent());
+        var inbox = new Inbox(connection);
+        await connection.StartAsync();
+        await WarmUpAsync(HubGroups.AtooSupport, inbox);
 
-            await connection.StartAsync();
+        var forHotel = Guid.NewGuid();
+        await SendToGroupAsync(HubGroups.HotelMessages(Guid.Parse(TestTokens.HotelPublicId)), forHotel);
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        Assert.False(inbox.Has(forHotel));
+    }
 
-            await closed.Task.WaitAsync(Patience);
-            Assert.Equal(HubConnectionState.Disconnected, connection.State);
-        }
+    [Fact]
+    public async Task Un_compte_de_service_n_ouvre_pas_le_canal()
+    {
+        await using var connection = Connect(TestTokens.Service("communication-service"));
+
+        await AssertRefusedAsync(connection, HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Un_employe_sans_hotel_designe_n_ouvre_pas_le_canal()
+    {
+        await using var connection = ConnectStaff(Employee(hotel: null, Guid.NewGuid(), isOwner: true));
+
+        await AssertRefusedAsync(connection, HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task Un_employe_qui_ne_decroche_ni_ne_repond_n_ouvre_pas_le_canal()
+    {
+        // Un gestionnaire des lignes seulement : rien à recevoir en direct.
+        await using var connection = ConnectStaff(Employee(Guid.NewGuid(), Guid.NewGuid(), permissions: ["calls.manage"]));
+
+        await AssertRefusedAsync(connection, HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task Un_proprietaire_qui_designe_l_hotel_d_un_autre_n_ouvre_pas_le_canal()
+    {
+        await using var connection = ConnectStaff(Employee(Guid.NewGuid(), Guid.NewGuid(), isOwner: true), hotelInUrl: Guid.NewGuid().ToString());
+
+        await AssertRefusedAsync(connection, HttpStatusCode.Forbidden);
     }
 
     [Fact]

@@ -29,7 +29,7 @@ public sealed class MessagingFlowTests : IDisposable
     [Fact]
     public async Task Le_voyageur_ecrit_l_hotel_le_voit_a_traiter_lit_et_repond()
     {
-        var (_, reference, guest) = _scenario.Guest();
+        var (_, reference, guest) = await _scenario.GuestAsync();
         var awa = Guid.NewGuid();
         using var staff = _scenario.Staff(awa);
 
@@ -72,7 +72,7 @@ public sealed class MessagingFlowTests : IDisposable
     [Fact]
     public async Task Rouvrir_la_conversation_d_un_sejour_rend_la_meme()
     {
-        var (_, reference, guest) = _scenario.Guest();
+        var (_, reference, guest) = await _scenario.GuestAsync();
 
         var first = await OpenStayAsync(guest, reference);
         var second = await OpenStayAsync(guest, reference);
@@ -83,7 +83,7 @@ public sealed class MessagingFlowTests : IDisposable
     [Fact]
     public async Task Un_renvoi_n_enregistre_le_message_qu_une_fois_et_ne_previent_qu_une_fois()
     {
-        var (_, reference, guest) = _scenario.Guest();
+        var (_, reference, guest) = await _scenario.GuestAsync();
         var conversation = await OpenStayAsync(guest, reference);
         var clientMessageId = Guid.NewGuid();
 
@@ -104,7 +104,7 @@ public sealed class MessagingFlowTests : IDisposable
     [Fact]
     public async Task Le_push_va_a_l_autre_cote_jamais_a_l_auteur()
     {
-        var (guestId, reference, guest) = _scenario.Guest();
+        var (guestId, reference, guest) = await _scenario.GuestAsync();
         using var staff = _scenario.Staff();
         var conversation = await OpenStayAsync(guest, reference);
 
@@ -120,7 +120,7 @@ public sealed class MessagingFlowTests : IDisposable
     [Fact]
     public async Task Les_messages_se_lisent_par_pages_de_50_du_plus_recent_au_plus_ancien()
     {
-        var (_, reference, guest) = _scenario.Guest();
+        var (_, reference, guest) = await _scenario.GuestAsync();
         var conversation = await OpenStayAsync(guest, reference);
         var sent = new List<Guid>();
         for (var i = 1; i <= 55; i++)
@@ -144,7 +144,7 @@ public sealed class MessagingFlowTests : IDisposable
     [Fact]
     public async Task Le_repere_de_lecture_ne_recule_pas_et_n_est_annonce_que_s_il_avance()
     {
-        var (_, reference, guest) = _scenario.Guest();
+        var (_, reference, guest) = await _scenario.GuestAsync();
         using var staff = _scenario.Staff();
         var conversation = await OpenStayAsync(guest, reference);
         var first = await SendAsync(guest, "client", conversation.Id, "Un");
@@ -163,7 +163,7 @@ public sealed class MessagingFlowTests : IDisposable
     [Fact]
     public async Task Sept_jours_apres_le_depart_la_conversation_reste_lisible_mais_fermee()
     {
-        var (_, reference, guest) = _scenario.Guest(); // départ dans 2 jours
+        var (_, reference, guest) = await _scenario.GuestAsync(); // départ dans 2 jours
         var conversation = await OpenStayAsync(guest, reference);
         await SendAsync(guest, "client", conversation.Id, "Merci pour le séjour");
 
@@ -185,13 +185,14 @@ public sealed class MessagingFlowTests : IDisposable
     [Fact]
     public async Task Une_reservation_annulee_ferme_la_conversation_des_la_reouverture()
     {
-        var (guestId, reference, guest) = _scenario.Guest();
+        // Arrivée prévue demain : annulée avant d'avoir eu lieu.
+        var (guestId, reference, guest) = await _scenario.GuestAsync(arrivalInDays: 1);
         var conversation = await OpenStayAsync(guest, reference);
         await SendAsync(guest, "client", conversation.Id, "Je peux arriver plus tôt ?");
 
-        var today = DateOnly.FromDateTime(_api.Clock.GetUtcNow().UtcDateTime);
-        _api.Stays.Add(guestId, new StayContext(
-            reference, _scenario.HotelId, "Mariam Koné", null, today, today.AddDays(2), false, TimeZoneInfo.Utc, IsCancelled: true));
+        // Hébergement annonce l'annulation : la conversation reste lisible, plus d'envoi.
+        await _api.PublishAsync("reservation.cancelled",
+            TestMessages.Cancelled(_scenario.LastReservationId, reference, _scenario.HotelId, guestId));
 
         Assert.False((await OpenStayAsync(guest, reference)).CanWrite);
         var refused = await PostAsync(guest, "client", conversation.Id, "Allô ?");
@@ -206,7 +207,7 @@ public sealed class MessagingFlowTests : IDisposable
     [InlineData(null)]
     public async Task Un_message_vide_est_refuse(string? text)
     {
-        var (_, reference, guest) = _scenario.Guest();
+        var (_, reference, guest) = await _scenario.GuestAsync();
         var conversation = await OpenStayAsync(guest, reference);
 
         var response = await PostAsync(guest, "client", conversation.Id, text!);
@@ -218,7 +219,7 @@ public sealed class MessagingFlowTests : IDisposable
     [Fact]
     public async Task Un_message_trop_long_est_refuse_la_limite_exacte_passe()
     {
-        var (_, reference, guest) = _scenario.Guest();
+        var (_, reference, guest) = await _scenario.GuestAsync();
         var conversation = await OpenStayAsync(guest, reference);
 
         var atLimit = await PostAsync(guest, "client", conversation.Id, new string('a', MessageRules.MaxLength));
@@ -232,7 +233,7 @@ public sealed class MessagingFlowTests : IDisposable
     [Fact]
     public async Task Au_dela_de_20_messages_par_minute_l_envoi_est_freine()
     {
-        var (_, reference, guest) = _scenario.Guest();
+        var (_, reference, guest) = await _scenario.GuestAsync();
         var conversation = await OpenStayAsync(guest, reference);
         for (var i = 0; i < MessageRules.MaxPerMinute; i++)
         {
@@ -251,7 +252,7 @@ public sealed class MessagingFlowTests : IDisposable
     [Fact]
     public async Task Le_voyageur_ecrit_au_support_en_citant_SA_reservation_et_ATOO_repond()
     {
-        var (guestId, reference, guest) = _scenario.Guest();
+        var (guestId, reference, guest) = await _scenario.GuestAsync();
         var agentId = Guid.NewGuid();
         using var agent = _scenario.Agent(agentId);
 
@@ -275,8 +276,8 @@ public sealed class MessagingFlowTests : IDisposable
     [Fact]
     public async Task Citer_la_reservation_d_un_autre_voyageur_est_refuse()
     {
-        var (_, someoneElsesReference, _) = _scenario.Guest();
-        var (_, _, guest) = _scenario.Guest();
+        var (_, someoneElsesReference, _) = await _scenario.GuestAsync();
+        var (_, _, guest) = await _scenario.GuestAsync();
         var support = await (await guest.GetAsync($"{Prefix}/client/support/conversation")).ReadAsync<ConversationView>();
 
         var response = await PostAsync(guest, "client", support.Id, "C'est ma réservation", reservationReference: someoneElsesReference);
@@ -289,7 +290,7 @@ public sealed class MessagingFlowTests : IDisposable
     [Fact]
     public async Task Une_reservation_ne_se_cite_pas_dans_la_conversation_d_un_sejour()
     {
-        var (_, reference, guest) = _scenario.Guest();
+        var (_, reference, guest) = await _scenario.GuestAsync();
         var conversation = await OpenStayAsync(guest, reference);
 
         var response = await PostAsync(guest, "client", conversation.Id, "À propos de…", reservationReference: reference);

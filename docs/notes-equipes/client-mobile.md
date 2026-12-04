@@ -2,8 +2,10 @@
 
 **En bref :** WhatsApp disparaît. Le voyageur appelle son hôtel et lui écrit
 **dans l'application**, et écrit au support ATOO de la même façon. Le service
-est prêt ; l'appli peut commencer **tout de suite** avec l'outil de démo
-(faux service Réservation + jetons de test, voir le README du service).
+est prêt. Jetons : ceux du realm Keycloak `client` (application
+`atoo-mobile`). La conversation et les appels s'ouvrent à la
+confirmation de la réservation (pas avant). En local : `reservation`
+puis `demo` dans les outils du service (README, « Outils de développement »).
 
 ## À faire
 
@@ -61,8 +63,8 @@ Permission micro à déclarer (iOS et Android), avec un texte clair en français
 
 ### 5. Erreurs
 
-Toutes en `problem+json` avec un `code` stable et un `title` déjà rédigé
-pour être montré. Sur un **429**, lire l'en-tête `Retry-After` (secondes)
+Format commun des services Atoo : un `code` stable et un `message` déjà
+rédigé pour être montré ; citer `X-Trace-Id` au support. Sur un **429**, lire l'en-tête `Retry-After` (secondes)
 avant de réessayer.
 
 ## Pas encore disponible

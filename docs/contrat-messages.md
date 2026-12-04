@@ -1,7 +1,7 @@
 # Contrat — Messages dans l'application
 
 > Document de référence pour les équipes Client (mobile), Business (web),
-> back-office, Authentification et Réservation. Même service, mêmes
+> back-office et Hébergement. Même service, mêmes
 > jetons et mêmes conventions que les appels ([contrat-appels.md](contrat-appels.md)).
 >
 > Statut : **implémenté** (contrat validé). Toute évolution passe par ce document.
@@ -37,17 +37,16 @@ Règles communes :
 | Conversation | Côté voyageur | Côté hôtel | Côté ATOO |
 | --- | --- | --- | --- |
 | Séjour | le voyageur de la réservation | employés de l'hôtel avec `messages.reply` | **personne** (voir §6) |
-| Support voyageur | ce voyageur | personne | agents avec `support.conversations` |
-| Support hôtel | personne | employés de l'hôtel avec `messages.reply` | agents avec `support.conversations` |
+| Support voyageur | ce voyageur | personne | agents ATOO (rôle `atoo-admin`) |
+| Support hôtel | personne | employés de l'hôtel avec `messages.reply` | agents ATOO (rôle `atoo-admin`) |
 
-Le propriétaire de l'hôtel (`isOwner`) a toutes les permissions hôtelières.
+Le propriétaire de l'hôtel (`owner: true` dans ses droits) a toutes les permissions hôtelières.
 Une conversation qu'on n'a pas le droit de voir répond `404`, comme pour
 les appels.
 
 ## 3. Quand peut-on écrire
 
-- **Séjour** : dès que la réservation existe (y compris pendant la demande
-  et la contre-proposition, pour poser une question), et **jusqu'à 7 jours
+- **Séjour** : dès que la réservation est **confirmée**, et **jusqu'à 7 jours
   après le départ** (objet oublié, facture). Ensuite la conversation reste
   lisible, mais on ne peut plus y écrire. Annulée ou refusée : lisible, plus
   d'écriture.
@@ -66,10 +65,10 @@ Business.
 
 ## 5. Endpoints
 
-Préfixe `/api/v1/communication`. Erreurs en `problem+json` avec `code`,
-comme pour les appels.
+Préfixe `/api/v1/communication`. Erreurs au format commun (`code`, `message`…),
+en-tête `X-Trace-Id`, comme pour les appels.
 
-### Voyageur (jeton `CLIENT`)
+### Voyageur (realm `client`, rôle `client`)
 
 | Méthode | Route | Rôle |
 | --- | --- | --- |
@@ -84,7 +83,9 @@ comme pour les appels.
 propos de cette réservation ». Le service vérifie qu'elle appartient bien
 au voyageur.
 
-### Hôtel (jeton `EMPLOYEE`, permission `messages.reply`)
+### Hôtel (realm `business`, rôle `hotel-staff`, permission `messages.reply`)
+
+En-tête `X-Establishment-Id` obligatoire, comme pour les appels.
 
 | Méthode | Route | Rôle |
 | --- | --- | --- |
@@ -94,7 +95,7 @@ au voyageur.
 | `POST` | `/hotel/conversations/{id}/messages` | Répondre. |
 | `POST` | `/hotel/conversations/{id}/read` | Marquer lu. |
 
-### ATOO (jeton `BACKOFFICE`, permission `support.conversations`)
+### ATOO (application `atoo-backoffice`, rôle `atoo-admin`)
 
 | Méthode | Route | Rôle |
 | --- | --- | --- |
@@ -108,7 +109,7 @@ au voyageur.
 **Un seul canal pour tout le service** : `/hubs/communication` (appels et
 messages). Mêmes règles : jeton obligatoire, un seul sens, chacun ne reçoit
 que le sien. Groupes : le voyageur ; les employés de l'hôtel qui ont
-`messages.reply` ; les agents ATOO qui ont `support.conversations`.
+`messages.reply` sur l'hôtel désigné (`?establishmentId=`) ; les agents ATOO.
 
 | Événement | Destinataires | Contenu |
 | --- | --- | --- |
@@ -116,8 +117,7 @@ que le sien. Groupes : le voyageur ; les employés de l'hôtel qui ont
 | `ConversationRead` | l'autre côté | `{ conversationId, lastReadMessageId }` |
 
 Côté hôtel, tous les employés connectés avec `messages.reply` reçoivent les
-messages de leur hôtel ; côté ATOO, tous les agents connectés avec
-`support.conversations`.
+messages de leur hôtel ; côté ATOO, tous les agents connectés.
 
 ### Notifications push
 
@@ -143,22 +143,21 @@ détient les appareils envoie le push. **Voir §7 : à décider avec l'équipe.*
 
 ### Authentification
 
-- Permission hôtelière **`messages.reply`**.
-- Permission ATOO **`support.conversations`**, à donner aux rôles `SUPPORT`
-  et `ADMIN`.
-- Le claim `establishmentPublicId` déjà demandé pour les appels.
+- Permission hôtelière **`messages.reply`** dans les droits du personnel
+  (Hébergement, `staff.access.updated`).
+- Agents ATOO : rôle `atoo-admin` sur l'application `atoo-backoffice`, avec
+  un second facteur exigé par Keycloak (à configurer dans atoo-infra).
 
-### Réservation
+### Réservations
 
-Le même endpoint que pour les appels (§6 du contrat des appels), qui doit
-aussi répondre pour une réservation **en attente ou en contre-proposition**
-(on peut écrire avant la confirmation).
+La même copie des séjours que pour les appels (§6 du contrat des appels).
+La conversation d'un séjour **s'ouvre à la confirmation** de la réservation :
+avant (en attente, contre-proposition), le voyageur n'écrit pas à l'hôtel
+par l'application. Une réservation annulée, refusée ou expirée après
+confirmation garde sa conversation en lecture seule.
 
-Côté hôtel, ce service a besoin de savoir à quel hôtel appartient une
-réservation pour créer la conversation : il le lit dans la même réponse,
-au moment où le voyageur ouvre la conversation. L'hôtel ne peut donc pas
-écrire le premier ; il répond. (Écrire en premier, par exemple « votre
-chambre est prête », demandera un endpoint de service à service : plus tard.)
+L'hôtel ne peut pas écrire le premier ; il répond. (Écrire en premier, par
+exemple « votre chambre est prête », viendra plus tard.)
 
 ### Notifications
 

@@ -29,12 +29,12 @@ public sealed class MessagingService(
     // ------------------------------------------------ Ouvrir une conversation
 
     /// <summary>
-    /// La conversation d'un séjour, créée à la première ouverture. Le service
-    /// Réservation dit, avec le jeton du voyageur, si ce séjour est bien le sien.
+    /// La conversation d'un séjour, créée à la première ouverture, pour le
+    /// seul voyageur de la réservation (d'après la copie locale des séjours).
     /// </summary>
-    public async Task<ConversationView> OpenStayAsync(Guid guestId, string reference, string guestToken, CancellationToken cancellationToken)
+    public async Task<ConversationView> OpenStayAsync(Guid guestId, string reference, CancellationToken cancellationToken)
     {
-        var stay = await stays.FindForGuestAsync(reference, guestToken, cancellationToken)
+        var stay = await stays.FindForGuestAsync(guestId, reference, cancellationToken)
             ?? throw new RuleException(RuleCode.StayNotFound, "Réservation introuvable.");
 
         var conversation = await ConflictRetry.RunAsync(db, async () =>
@@ -49,7 +49,7 @@ public sealed class MessagingService(
                     cancellationToken);
             }
 
-            // Ne devrait pas arriver (le service Réservation vient de dire que
+            // Ne devrait pas arriver (la copie des séjours vient de dire que
             // le séjour est à lui) : dans le doute, on ne montre rien.
             if (existing.GuestId != guestId)
             {
@@ -157,11 +157,11 @@ public sealed class MessagingService(
     }
 
     public async Task<PostedMessageView> PostAsync(
-        Participant participant, Guid conversationId, PostMessageRequest request, string? guestToken, CancellationToken cancellationToken)
+        Participant participant, Guid conversationId, PostMessageRequest request, CancellationToken cancellationToken)
     {
         if (request.ReservationReference is { } reference)
         {
-            await EnsureGuestOwnsAsync(participant, reference, guestToken, cancellationToken);
+            await EnsureGuestOwnsAsync(participant, reference, cancellationToken);
         }
 
         var (conversation, side, message, created) = await ConflictRetry.RunAsync(db, async () =>
@@ -271,13 +271,13 @@ public sealed class MessagingService(
     }
 
     /// <summary>Le voyageur ne cite au support qu'une réservation qui est la sienne.</summary>
-    private async Task EnsureGuestOwnsAsync(Participant participant, string reference, string? guestToken, CancellationToken cancellationToken)
+    private async Task EnsureGuestOwnsAsync(Participant participant, string reference, CancellationToken cancellationToken)
     {
-        if (participant.Kind != ParticipantKind.Guest || guestToken is null || !StayReference.IsValid(reference))
+        if (participant.Kind != ParticipantKind.Guest || !StayReference.IsValid(reference))
         {
             throw new RuleException(RuleCode.InvalidRequest, "Référence de réservation invalide.");
         }
-        _ = await stays.FindForGuestAsync(reference, guestToken, cancellationToken)
+        _ = await stays.FindForGuestAsync(participant.Id, reference, cancellationToken)
             ?? throw new RuleException(RuleCode.StayNotFound, "Réservation introuvable.");
     }
 

@@ -20,7 +20,7 @@ public static class DatabaseSetup
 {
     public static IServiceCollection AddCommunicationDatabase(this IServiceCollection services, IConfiguration configuration)
     {
-        // Comme pour le secret JWT : sans base configurée, le service refuse
+        // Sans base configurée, le service refuse
         // de démarrer au lieu d'échouer au premier appel d'un voyageur.
         services.AddOptions<DatabaseOptions>()
             .Bind(configuration.GetSection(DatabaseOptions.SectionName))
@@ -42,16 +42,19 @@ public static class DatabaseSetup
 }
 
 /// <summary>
-/// Utilisé uniquement par l'outil <c>dotnet ef</c> pour générer les
-/// migrations. Il n'ouvre aucune connexion : générer une migration compare
-/// le modèle C# au dernier instantané, sans toucher à une base.
+/// Utilisé uniquement par l'outil <c>dotnet ef</c>. Générer une migration
+/// n'ouvre aucune connexion : on compare le modèle C# au dernier instantané.
+/// Pour APPLIQUER les migrations, la connexion (compte communication_flyway,
+/// propriétaire des tables) vient de la variable
+/// <c>ConnectionStrings__Communication</c> ; jamais d'un fichier.
 /// </summary>
 internal sealed class DesignTimeDbContextFactory : IDesignTimeDbContextFactory<CommunicationDbContext>
 {
     public CommunicationDbContext CreateDbContext(string[] args)
     {
         var options = new DbContextOptionsBuilder<CommunicationDbContext>();
-        DatabaseSetup.Configure(options, "Host=localhost;Database=atoo_communication_design");
+        DatabaseSetup.Configure(options,
+            Environment.GetEnvironmentVariable("ConnectionStrings__Communication") ?? "Host=localhost;Database=communication_design");
         return new CommunicationDbContext(options.Options);
     }
 }

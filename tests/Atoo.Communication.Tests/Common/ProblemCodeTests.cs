@@ -30,7 +30,6 @@ public sealed class ProblemCodeTests
         { RuleCode.CallNotFound, "CALL_NOT_FOUND", 404 },
         { RuleCode.LineNotFound, "LINE_NOT_FOUND", 404 },
         { RuleCode.DeviceNotFound, "DEVICE_NOT_FOUND", 404 },
-        { RuleCode.ReservationServiceUnavailable, "RESERVATION_SERVICE_UNAVAILABLE", 503 },
 
         // Messages : docs/contrat-messages.md, section 8.
         { RuleCode.ConversationNotFound, "CONVERSATION_NOT_FOUND", 404 },
@@ -38,15 +37,15 @@ public sealed class ProblemCodeTests
         { RuleCode.MessageTooLong, "MESSAGE_TOO_LONG", 400 },
         { RuleCode.MessageEmpty, "MESSAGE_EMPTY", 400 },
         { RuleCode.TooManyMessages, "TOO_MANY_MESSAGES", 429 },
-        { RuleCode.TooManyRequests, "TOO_MANY_REQUESTS", 429 },
+        { RuleCode.ApiRateLimitExceeded, "API_RATE_LIMIT_EXCEEDED", 429 },
     };
 
     [Theory]
     [MemberData(nameof(Contract))]
     public void Chaque_regle_a_son_code_et_son_statut_HTTP(RuleCode rule, string code, int status)
     {
-        Assert.Equal(code, RuleProblemHandler.CodeOf(rule));
-        Assert.Equal(status, RuleProblemHandler.StatusOf(rule));
+        Assert.Equal(code, ApiExceptionHandler.CodeOf(rule));
+        Assert.Equal(status, ApiExceptionHandler.StatusOf(rule));
     }
 
     [Fact]

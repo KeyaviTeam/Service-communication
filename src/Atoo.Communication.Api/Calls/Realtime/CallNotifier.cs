@@ -37,11 +37,11 @@ public interface ICallNotifier
 public sealed class SignalRCallNotifier(IHubContext<CommunicationHub> hub) : ICallNotifier
 {
     public Task RingAsync(GuestCall guestCall, string lineName, IEnumerable<Guid> employees) =>
-        hub.Clients.Groups(EmployeeGroups(employees)).SendAsync(CallEvents.Ringing, new RingingEvent(
+        hub.Clients.Groups(EmployeeGroups(guestCall, employees)).SendAsync(CallEvents.Ringing, new RingingEvent(
             guestCall.Id, lineName, guestCall.CallerName, guestCall.RoomNumber, guestCall.ReservationReference, guestCall.RingDeadline));
 
     public Task StopRingingAsync(GuestCall guestCall, IEnumerable<Guid> employees) =>
-        hub.Clients.Groups(EmployeeGroups(employees)).SendAsync(CallEvents.StopRinging, State(guestCall));
+        hub.Clients.Groups(EmployeeGroups(guestCall, employees)).SendAsync(CallEvents.StopRinging, State(guestCall));
 
     public Task AnsweredAsync(GuestCall guestCall) =>
         hub.Clients.Group(HubGroups.Guest(guestCall.CallerId)).SendAsync(CallEvents.Answered, State(guestCall));
@@ -51,16 +51,17 @@ public sealed class SignalRCallNotifier(IHubContext<CommunicationHub> hub) : ICa
         var groups = new List<string> { HubGroups.Guest(guestCall.CallerId) };
         if (guestCall.AnsweredBy is { } employee)
         {
-            groups.Add(HubGroups.Employee(employee));
+            groups.Add(HubGroups.Employee(guestCall.EstablishmentId, employee));
         }
         return hub.Clients.Groups(groups).SendAsync(CallEvents.Ended, State(guestCall));
     }
 
     public Task MissedAsync(GuestCall guestCall, IEnumerable<Guid> lineMembers) =>
-        hub.Clients.Groups(EmployeeGroups(lineMembers)).SendAsync(CallEvents.Missed, State(guestCall));
+        hub.Clients.Groups(EmployeeGroups(guestCall, lineMembers)).SendAsync(CallEvents.Missed, State(guestCall));
 
-    private static List<string> EmployeeGroups(IEnumerable<Guid> employees) =>
-        [.. employees.Distinct().Select(HubGroups.Employee)];
+    /// <summary>Les employés, connectés au temps réel pour l'hôtel de l'appel (pas un autre où ils travaillent aussi).</summary>
+    private static List<string> EmployeeGroups(GuestCall guestCall, IEnumerable<Guid> employees) =>
+        [.. employees.Distinct().Select(employee => HubGroups.Employee(guestCall.EstablishmentId, employee))];
 
     private static CallStateEvent State(GuestCall guestCall) => new(guestCall.Id, guestCall.Status);
 }

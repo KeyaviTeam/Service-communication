@@ -34,9 +34,6 @@ public enum RuleCode
     LineNotFound,
     DeviceNotFound,
 
-    /// <summary>Le service Réservation ne répond pas : réessayer plus tard.</summary>
-    ReservationServiceUnavailable,
-
     // Messages.
     ConversationNotFound,
     ConversationClosed,
@@ -44,13 +41,13 @@ public enum RuleCode
     MessageEmpty,
     TooManyMessages,
 
-    /// <summary>Limite générale de requêtes par compte dépassée.</summary>
-    TooManyRequests,
+    /// <summary>Limite générale de requêtes dépassée (même code que les autres services).</summary>
+    ApiRateLimitExceeded,
 }
 
 /// <summary>
 /// Levée par le domaine quand une action est refusée par une règle métier.
-/// La couche HTTP la traduit en réponse <c>problem+json</c> avec son code.
+/// La couche HTTP la traduit en réponse au format commun, avec son code.
 /// </summary>
 public sealed class RuleException : Exception
 {

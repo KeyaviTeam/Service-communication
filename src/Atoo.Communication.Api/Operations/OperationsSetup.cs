@@ -18,7 +18,7 @@ public static class OperationsSetup
         "Microsoft.AspNetCore.Server.Kestrel",     // connexions
         "Microsoft.AspNetCore.Http.Connections",   // connexions temps réel (SignalR)
         "Microsoft.AspNetCore.RateLimiting",       // requêtes refusées pour excès
-        "System.Net.Http",                         // appels sortants (service Réservation)
+        "System.Net.Http",                         // appels sortants (clés publiques de Keycloak)
     ];
 
     public static IServiceCollection AddOperations(this IServiceCollection services, IConfiguration configuration)

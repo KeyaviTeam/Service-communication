@@ -1,9 +1,8 @@
 namespace Atoo.Communication.Api.Calls.Domain;
 
 /// <summary>
-/// Ce que le service Réservation dit d'un séjour, réduit à ce dont les appels
-/// ont besoin. Le service Communication ne stocke pas les réservations : il
-/// les lit au moment de l'appel.
+/// Un séjour, réduit à ce dont les appels et les messages ont besoin, lu dans
+/// la copie locale <c>stays</c> (voir <see cref="Stays.Stay"/>).
 /// </summary>
 /// <param name="Reference">Référence publique de la réservation.</param>
 /// <param name="EstablishmentId">Identifiant public de l'hôtel.</param>

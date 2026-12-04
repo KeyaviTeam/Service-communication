@@ -5,8 +5,8 @@ back-office**, à la place de WhatsApp. Une seule file, filtrable.
 
 ## À faire
 
-1. **Permission `support.conversations`** sur le jeton des agents (à donner
-   par l'équipe Auth aux rôles `SUPPORT` et `ADMIN`).
+1. **Compte agent** : rôle `atoo-admin` dans le realm `business`, connexion
+   par l'application `atoo-backoffice` (déjà dans Keycloak, atoo-infra).
 2. **File du support** : `GET /support/conversations?filter=to-handle&kind=guest|hotel`
    - `to-handle` : le dernier mot n'est pas à ATOO ;
    - `kind=guest` : voyageurs, `kind=hotel` : hôtels, absent : les deux.
@@ -14,7 +14,7 @@ back-office**, à la place de WhatsApp. Une seule file, filtrable.
    (`GET /support/conversations/{id}/messages?before=…`), répondre
    (`POST …/messages` avec un `clientMessageId`), marquer lu (`POST …/read`).
 4. **Temps réel** : `@microsoft/signalr` sur `/hubs/communication`. Tous les
-   agents connectés avec la permission reçoivent `MessageReceived` pour le
+   agents connectés reçoivent `MessageReceived` pour le
    support.
 5. Un message d'un voyageur peut citer **une de ses réservations**
    (`reservationReference`, déjà vérifiée par le service) : l'afficher comme
@@ -31,5 +31,5 @@ explicite, limité, tracé.
 ## Côté configuration
 
 - Donnez-nous l'**adresse exacte** du back-office (CORS).
-- Si le back-office impose le second facteur, nous l'exigerons aussi
-  (`Atoo__Jwt__BackofficeMfaRequired=true`, claim `mfa: true`).
+- Le second facteur des agents est exigé par Keycloak, pas par ce service :
+  demandé à atoo-infra (voir [auth.md](auth.md)).

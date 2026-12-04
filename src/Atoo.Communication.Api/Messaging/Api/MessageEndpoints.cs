@@ -7,7 +7,8 @@ namespace Atoo.Communication.Api.Messaging.Api;
 
 /// <summary>
 /// Routes HTTP des messages (contrat des messages, §5). Comme pour les
-/// appels : QUI agit est lu dans le jeton, jamais dans l'URL ou le corps.
+/// appels : QUI agit est lu dans le jeton (et l'hôtel d'un employé, dans ses
+/// droits vérifiés), jamais dans l'URL ou le corps.
 /// </summary>
 /// <remarks>
 /// Les trois côtés partagent les mêmes routes de conversation
@@ -29,52 +30,50 @@ public static class MessageEndpoints
             messaging.ListForGuestAsync(CallerIdentity.RequireSubjectId(user), ct));
 
         client.MapGet("/stays/{reference}/conversation", async (
-            string reference, ClaimsPrincipal user, HttpContext http, MessagingService messaging, CancellationToken ct) =>
+            string reference, ClaimsPrincipal user, MessagingService messaging, CancellationToken ct) =>
             await messaging.OpenStayAsync(
-                CallerIdentity.RequireSubjectId(user), RequestGuards.ValidReference(reference), await RequestGuards.GuestTokenAsync(http), ct));
+                CallerIdentity.RequireSubjectId(user), RequestGuards.ValidReference(reference), ct));
 
         client.MapGet("/support/conversation", (ClaimsPrincipal user, MessagingService messaging, CancellationToken ct) =>
             messaging.OpenGuestSupportAsync(CallerIdentity.RequireSubjectId(user), ct));
 
-        MapConversationRoutes(client, user => Participant.Guest(CallerIdentity.RequireSubjectId(user)), withGuestToken: true);
+        MapConversationRoutes(client, http => Participant.Guest(CallerIdentity.RequireSubjectId(http.User)));
 
         // Hôtel.
-        hotel.MapGet("/conversations", (string? filter, ClaimsPrincipal user, MessagingService messaging, CancellationToken ct) =>
-            messaging.ListForHotelAsync(CallerIdentity.RequireHotelId(user), ToHandle(filter), ct));
+        hotel.MapGet("/conversations", (string? filter, HttpContext http, MessagingService messaging, CancellationToken ct) =>
+            messaging.ListForHotelAsync(CallerIdentity.RequireHotelId(http), ToHandle(filter), ct));
 
-        hotel.MapGet("/support/conversation", (ClaimsPrincipal user, MessagingService messaging, CancellationToken ct) =>
-            messaging.OpenHotelSupportAsync(CallerIdentity.RequireHotelId(user), ct));
+        hotel.MapGet("/support/conversation", (HttpContext http, MessagingService messaging, CancellationToken ct) =>
+            messaging.OpenHotelSupportAsync(CallerIdentity.RequireHotelId(http), ct));
 
-        MapConversationRoutes(hotel, user =>
-            Participant.HotelEmployee(CallerIdentity.RequireSubjectId(user), CallerIdentity.RequireHotelId(user)), withGuestToken: false);
+        MapConversationRoutes(hotel, http =>
+            Participant.HotelEmployee(CallerIdentity.RequireSubjectId(http.User), CallerIdentity.RequireHotelId(http)));
 
         // Support ATOO.
         support.MapGet("/conversations", (string? filter, string? kind, ClaimsPrincipal user, MessagingService messaging, CancellationToken ct) =>
             messaging.ListForSupportAsync(SupportKind(kind), ToHandle(filter), ct));
 
-        MapConversationRoutes(support, user => Participant.AtooAgent(CallerIdentity.RequireSubjectId(user)), withGuestToken: false);
+        MapConversationRoutes(support, http => Participant.AtooAgent(CallerIdentity.RequireSubjectId(http.User)));
 
         return routes;
     }
 
     /// <summary>Lire, écrire, marquer lu : identique pour les trois côtés.</summary>
-    private static void MapConversationRoutes(RouteGroupBuilder side, Func<ClaimsPrincipal, Participant> participantOf, bool withGuestToken)
+    private static void MapConversationRoutes(RouteGroupBuilder side, Func<HttpContext, Participant> participantOf)
     {
         side.MapGet("/conversations/{conversationId:guid}", (
-            Guid conversationId, ClaimsPrincipal user, MessagingService messaging, CancellationToken ct) =>
-            messaging.GetAsync(participantOf(user), conversationId, ct));
+            Guid conversationId, HttpContext http, MessagingService messaging, CancellationToken ct) =>
+            messaging.GetAsync(participantOf(http), conversationId, ct));
 
         side.MapGet("/conversations/{conversationId:guid}/messages", (
-            Guid conversationId, Guid? before, ClaimsPrincipal user, MessagingService messaging, CancellationToken ct) =>
-            messaging.PageAsync(participantOf(user), conversationId, before, ct));
+            Guid conversationId, Guid? before, HttpContext http, MessagingService messaging, CancellationToken ct) =>
+            messaging.PageAsync(participantOf(http), conversationId, before, ct));
 
         side.MapPost("/conversations/{conversationId:guid}/messages", async (
-            Guid conversationId, PostMessageRequest? body, ClaimsPrincipal user, HttpContext http, MessagingService messaging, CancellationToken ct) =>
+            Guid conversationId, PostMessageRequest? body, HttpContext http, MessagingService messaging, CancellationToken ct) =>
         {
             var request = body ?? throw new RuleException(RuleCode.InvalidRequest, "Message requis.");
-            // Le jeton du voyageur ne sert qu'à vérifier une réservation citée au support.
-            var guestToken = withGuestToken ? await RequestGuards.GuestTokenAsync(http) : null;
-            var posted = await messaging.PostAsync(participantOf(user), conversationId, request, guestToken, ct);
+            var posted = await messaging.PostAsync(participantOf(http), conversationId, request, ct);
             // 201 pour un nouveau message, 200 pour un renvoi déjà enregistré.
             return posted.Created
                 ? Results.Created($"{http.Request.Path}/{posted.Message.Id}", posted)
@@ -82,8 +81,8 @@ public static class MessageEndpoints
         });
 
         side.MapPost("/conversations/{conversationId:guid}/read", (
-            Guid conversationId, MarkReadRequest? body, ClaimsPrincipal user, MessagingService messaging, CancellationToken ct) =>
-            messaging.MarkReadAsync(participantOf(user), conversationId,
+            Guid conversationId, MarkReadRequest? body, HttpContext http, MessagingService messaging, CancellationToken ct) =>
+            messaging.MarkReadAsync(participantOf(http), conversationId,
                 body?.MessageId ?? throw new RuleException(RuleCode.InvalidRequest, "Message lu requis."), ct));
     }
 

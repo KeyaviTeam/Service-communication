@@ -1,105 +1,99 @@
 namespace Atoo.Communication.Api.Security;
 
 /// <summary>
-/// Noms des claims écrits par le backend Spring dans ses jetons d'accès.
+/// Noms des claims lus dans les jetons Keycloak, et de celui que CE service
+/// ajoute après vérification.
 /// </summary>
-/// <remarks>
-/// Ces noms forment un contrat entre services : ils doivent rester identiques,
-/// caractère pour caractère, à ceux de <c>JwtService.java</c> côté Spring.
-/// Les renommer ici, ou là-bas, rejetterait silencieusement tous les jetons.
-/// </remarks>
 public static class AtooClaims
 {
-    /// <summary>Identifiant public stable du compte (UUID), jamais un numéro de téléphone.</summary>
+    /// <summary>Identifiant Keycloak de la personne (UUID).</summary>
     public const string Subject = "sub";
 
-    /// <summary>Nature du porteur : voir <see cref="PrincipalTypes"/>.</summary>
-    public const string PrincipalType = "principalType";
+    /// <summary>Catégorie du jeton chez Keycloak : seul <see cref="AccessTokenType"/> ouvre l'API.</summary>
+    public const string TokenType = "typ";
 
-    /// <summary>Catégorie du jeton : seul <see cref="AccessTokenType"/> est accepté ici.</summary>
-    public const string TokenType = "tokenType";
+    /// <summary>Application qui a obtenu le jeton (<c>atoo-business</c>, <c>atoo-mobile</c>…).</summary>
+    public const string AuthorizedParty = "azp";
 
-    public const string ClientId = "clientId";
-    public const string EmployeeId = "employeeId";
-
-    /// <summary>Identifiant interne (numérique) de l'hôtel dans la base Spring. Non utilisé ici.</summary>
-    public const string EstablishmentId = "establishmentId";
+    /// <summary>Rôles du realm, sous la forme <c>{"roles":["hotel-staff"]}</c>.</summary>
+    public const string RealmAccess = "realm_access";
 
     /// <summary>
-    /// Identifiant public (UUID) de l'hôtel de l'employé. C'est lui que ce
-    /// service utilise : entre services, on n'échange que des identifiants
-    /// publics. Claim demandé au service Authentification (contrat, §6).
+    /// Ajouté par ce service : la nature de l'appelant (<see cref="CallerKinds"/>).
+    /// Un claim de même nom présent dans le jeton est retiré avant : seul le
+    /// service décide de ce qu'il pose.
     /// </summary>
-    public const string EstablishmentPublicId = "establishmentPublicId";
+    public const string Kind = "atoo:kind";
 
-    public const string Permissions = "permissions";
-
-    /// <summary>Le propriétaire de l'hôtel a toutes les permissions, comme côté Spring.</summary>
-    public const string IsOwner = "isOwner";
-    public const string BackofficeUserId = "backofficeUserId";
-
-    /// <summary>Vrai quand un agent ATOO s'est connecté avec un second facteur.</summary>
-    public const string Mfa = "mfa";
-
-    /// <summary>
-    /// Seule valeur de <see cref="TokenType"/> acceptée. Un jeton de
-    /// rafraîchissement, ou un jeton à usage spécial (pièce d'identité d'un
-    /// séjour), ne doit jamais ouvrir une API.
-    /// </summary>
-    public const string AccessTokenType = "ACCESS";
+    /// <summary>Seule valeur de <see cref="TokenType"/> acceptée : un jeton d'accès.</summary>
+    public const string AccessTokenType = "Bearer";
 }
 
 /// <summary>
-/// Les trois natures de porteur. Ce sont trois périmètres disjoints, pas trois
-/// niveaux d'un même système : un agent ATOO n'a aucun droit hôtelier, et un
-/// hôtel n'a aucun droit sur un autre hôtel.
+/// Les trois natures d'appelant. Trois périmètres disjoints, pas trois
+/// niveaux : un agent ATOO n'a aucun droit hôtelier, un employé n'a aucun
+/// droit sur un autre hôtel, un voyageur ne voit que ses séjours.
 /// </summary>
-public static class PrincipalTypes
+/// <remarks>
+/// Aucun autre service n'appelle celui-ci : un jeton de compte de service
+/// est refusé.
+/// </remarks>
+public static class CallerKinds
 {
-    /// <summary>Voyageur, application mobile Atoo.</summary>
-    public const string Client = "CLIENT";
+    /// <summary>Voyageur, application mobile (realm <c>client</c>, rôle <c>client</c>).</summary>
+    public const string Guest = "GUEST";
 
-    /// <summary>Employé d'un hôtel, application Atoo Business.</summary>
-    public const string Employee = "EMPLOYEE";
+    /// <summary>Personnel d'un hôtel, Atoo Business (realm <c>business</c>, rôle <c>hotel-staff</c>).</summary>
+    public const string Staff = "STAFF";
 
-    /// <summary>Équipe de la plateforme ATOO, back-office.</summary>
-    public const string Backoffice = "BACKOFFICE";
-
-    public static bool IsKnown(string? value) =>
-        value is Client or Employee or Backoffice;
+    /// <summary>
+    /// Agent ATOO, back-office (realm <c>business</c>, application
+    /// <c>atoo-backoffice</c>, rôle <c>atoo-admin</c>). Admis sur les routes
+    /// du support SEULEMENT.
+    /// </summary>
+    public const string Agent = "AGENT";
 }
 
-/// <summary>Noms des politiques d'autorisation, à poser sur chaque endpoint.</summary>
+/// <summary>Rôles Keycloak attendus (atoo-infra, <c>keycloak/realms</c>).</summary>
+public static class KeycloakRoles
+{
+    public const string Guest = "client";
+    public const string HotelStaff = "hotel-staff";
+    public const string AtooAdmin = "atoo-admin";
+}
+
+/// <summary>Noms des politiques d'autorisation, à poser sur chaque groupe de routes.</summary>
 public static class AtooPolicies
 {
+    /// <summary>Voyageur (application mobile).</summary>
     public const string Client = "atoo-client";
 
-    /// <summary>Employé rattaché à un hôtel (identifiant public de l'hôtel dans le jeton).</summary>
-    public const string Employee = "atoo-employee";
-
-    public const string Backoffice = "atoo-backoffice";
-
-    /// <summary>Employé qui peut prendre son service et décrocher.</summary>
+    /// <summary>Employé qui peut prendre son service et décrocher, dans l'hôtel choisi.</summary>
     public const string CallsAnswer = "atoo-calls-answer";
 
-    /// <summary>Employé qui peut configurer lignes et postes autorisés.</summary>
+    /// <summary>Employé qui peut configurer lignes et postes autorisés, dans l'hôtel choisi.</summary>
     public const string CallsManage = "atoo-calls-manage";
 
-    /// <summary>Employé qui répond aux messages des voyageurs et écrit au support.</summary>
+    /// <summary>Employé qui répond aux messages des voyageurs et écrit au support, dans l'hôtel choisi.</summary>
     public const string MessagesReply = "atoo-messages-reply";
 
     /// <summary>Agent ATOO du support (conversations avec voyageurs et hôtels).</summary>
     public const string SupportConversations = "atoo-support-conversations";
+
+    /// <summary>
+    /// Canal temps réel : un voyageur, un agent, ou un employé qui décroche
+    /// ou répond aux messages dans l'hôtel choisi.
+    /// </summary>
+    public const string Realtime = "atoo-realtime";
 }
 
-/// <summary>Permissions utilisées par ce service (attribuées par le service Authentification).</summary>
+/// <summary>
+/// Permissions du personnel utilisées par ce service. Elles arrivent par le
+/// message <c>staff.access.updated</c>, pas dans le jeton.
+/// </summary>
 public static class AtooPermissions
 {
-    // Hôtel.
     public const string CallsAnswer = "calls.answer";
     public const string CallsManage = "calls.manage";
     public const string MessagesReply = "messages.reply";
-
-    // Équipe ATOO (rôles SUPPORT et ADMIN).
-    public const string SupportConversations = "support.conversations";
 }

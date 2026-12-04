@@ -22,9 +22,6 @@ builder.WebHost.ConfigureKestrel(kestrel =>
     kestrel.Limits.MaxRequestBodySize = 64 * 1024;
 });
 
-// Erreurs au format standard RFC 7807 (application/problem+json), lisible
-// par n'importe quel langage, et jamais de trace de pile hors développement.
-builder.Services.AddProblemDetails();
 builder.Services.AddAtooAuthentication(builder.Configuration);
 builder.Services.AddAtooCors(builder.Configuration);
 builder.Services.AddCommunicationDatabase(builder.Configuration);
@@ -35,8 +32,14 @@ builder.Services.AddOperations(builder.Configuration);
 
 var app = builder.Build();
 
-app.UseExceptionHandler();
-app.UseStatusCodePages();
+// Identifiant de trace en premier : toutes les lignes de journal de la
+// requête le portent, y compris celles des erreurs.
+app.UseMiddleware<TraceIdMiddleware>();
+// Erreurs au format commun d'Atoo (ApiErrors), jamais de trace de pile. Le
+// gestionnaire ci-dessous ne sert que si ApiExceptionHandler n'a pas pu écrire.
+app.UseExceptionHandler(new ExceptionHandlerOptions { ExceptionHandler = ApiErrors.WriteForStatusAsync });
+// Les réponses sans corps (401, 403, route inconnue…) reçoivent le même format.
+app.UseStatusCodePages(context => ApiErrors.WriteForStatusAsync(context.HttpContext));
 app.UseMiddleware<SecurityHeadersMiddleware>();
 app.UseCors();
 app.UseAuthentication();

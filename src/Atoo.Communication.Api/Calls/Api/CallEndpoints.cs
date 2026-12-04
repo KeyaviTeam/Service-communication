@@ -9,7 +9,8 @@ namespace Atoo.Communication.Api.Calls.Api;
 
 /// <summary>
 /// Routes HTTP des appels (contrat, §5). Chaque route est mince : elle lit
-/// QUI appelle dans le jeton, jamais dans le corps ou l'URL, puis délègue.
+/// QUI appelle dans le jeton (et, pour un employé, l'hôtel vérifié par sa
+/// politique), jamais dans le corps ou l'URL, puis délègue.
 /// </summary>
 public static class CallEndpoints
 {
@@ -25,9 +26,10 @@ public static class CallEndpoints
     {
         MapGuestRoutes(routes.MapGroup($"{Prefix}/client").RequireAuthorization(AtooPolicies.Client));
 
-        var hotel = routes.MapGroup($"{Prefix}/hotel").RequireAuthorization(AtooPolicies.Employee);
-        MapHotelCallRoutes(hotel.MapGroup("").RequireAuthorization(AtooPolicies.CallsAnswer));
-        MapHotelSetupRoutes(hotel.MapGroup("").RequireAuthorization(AtooPolicies.CallsManage));
+        // Côté hôtel, chaque groupe exige sa permission sur l'hôtel désigné
+        // par l'en-tête X-Establishment-Id (copie locale des droits).
+        MapHotelCallRoutes(routes.MapGroup($"{Prefix}/hotel").RequireAuthorization(AtooPolicies.CallsAnswer));
+        MapHotelSetupRoutes(routes.MapGroup($"{Prefix}/hotel").RequireAuthorization(AtooPolicies.CallsManage));
         return routes;
     }
 
@@ -36,18 +38,18 @@ public static class CallEndpoints
     private static void MapGuestRoutes(RouteGroupBuilder client)
     {
         client.MapGet("/stays/{reference}/call-availability", async (
-            string reference, ClaimsPrincipal user, HttpContext http, GuestCallService calls, CancellationToken ct) =>
+            string reference, ClaimsPrincipal user, GuestCallService calls, CancellationToken ct) =>
         {
-            var availability = await calls.CheckAsync(Guest(user), ValidReference(reference), await GuestTokenAsync(http), ct);
+            var availability = await calls.CheckAsync(Guest(user), ValidReference(reference), ct);
             return new AvailabilityView(
                 availability.Available,
-                availability.Reason is { } reason ? RuleProblemHandler.CodeOf(reason) : null);
+                availability.Reason is { } reason ? ApiExceptionHandler.CodeOf(reason) : null);
         });
 
         client.MapPost("/stays/{reference}/calls", async (
-            string reference, ClaimsPrincipal user, HttpContext http, GuestCallService calls, CancellationToken ct) =>
+            string reference, ClaimsPrincipal user, GuestCallService calls, CancellationToken ct) =>
         {
-            var (call, media) = await calls.StartAsync(Guest(user), ValidReference(reference), await GuestTokenAsync(http), ct);
+            var (call, media) = await calls.StartAsync(Guest(user), ValidReference(reference), ct);
             return TypedResults.Created($"{Prefix}/client/calls/{call.Id}", new StartedCallView(GuestCallView.From(call), media));
         });
 
@@ -66,50 +68,50 @@ public static class CallEndpoints
 
     private static void MapHotelCallRoutes(RouteGroupBuilder hotel)
     {
-        hotel.MapGet("/calls", async (CallStatus? status, ClaimsPrincipal user, HotelCallService calls, CancellationToken ct) =>
-            (await calls.ListAsync(Hotel(user), status, ct)).Select(HotelCallView.From));
+        hotel.MapGet("/calls", async (CallStatus? status, HttpContext http, HotelCallService calls, CancellationToken ct) =>
+            (await calls.ListAsync(Hotel(http), status, ct)).Select(HotelCallView.From));
 
-        hotel.MapPost("/calls/{callId:guid}/answer", async (Guid callId, ClaimsPrincipal user, HotelCallService calls, CancellationToken ct) =>
+        hotel.MapPost("/calls/{callId:guid}/answer", async (Guid callId, HttpContext http, HotelCallService calls, CancellationToken ct) =>
         {
-            var (call, media) = await calls.AnswerAsync(Hotel(user), Employee(user), callId, ct);
+            var (call, media) = await calls.AnswerAsync(Hotel(http), Employee(http), callId, ct);
             return new AnsweredCallView(HotelCallView.From(call), media);
         });
 
-        hotel.MapPost("/calls/{callId:guid}/decline", async (Guid callId, ClaimsPrincipal user, HotelCallService calls, CancellationToken ct) =>
-            HotelCallView.From(await calls.DeclineAsync(Hotel(user), Employee(user), callId, ct)));
+        hotel.MapPost("/calls/{callId:guid}/decline", async (Guid callId, HttpContext http, HotelCallService calls, CancellationToken ct) =>
+            HotelCallView.From(await calls.DeclineAsync(Hotel(http), Employee(http), callId, ct)));
 
-        hotel.MapPost("/calls/{callId:guid}/hangup", async (Guid callId, ClaimsPrincipal user, HotelCallService calls, CancellationToken ct) =>
-            HotelCallView.From(await calls.HangUpAsync(Hotel(user), Employee(user), callId, ct)));
+        hotel.MapPost("/calls/{callId:guid}/hangup", async (Guid callId, HttpContext http, HotelCallService calls, CancellationToken ct) =>
+            HotelCallView.From(await calls.HangUpAsync(Hotel(http), Employee(http), callId, ct)));
 
-        hotel.MapPost("/calls/{callId:guid}/callback/claim", async (Guid callId, ClaimsPrincipal user, HotelCallService calls, CancellationToken ct) =>
-            HotelCallView.From(await calls.ClaimCallbackAsync(Hotel(user), Employee(user), callId, ct)));
+        hotel.MapPost("/calls/{callId:guid}/callback/claim", async (Guid callId, HttpContext http, HotelCallService calls, CancellationToken ct) =>
+            HotelCallView.From(await calls.ClaimCallbackAsync(Hotel(http), Employee(http), callId, ct)));
 
-        hotel.MapPost("/calls/{callId:guid}/callback/done", async (Guid callId, ClaimsPrincipal user, HotelCallService calls, CancellationToken ct) =>
-            HotelCallView.From(await calls.CompleteCallbackAsync(Hotel(user), Employee(user), callId, ct)));
+        hotel.MapPost("/calls/{callId:guid}/callback/done", async (Guid callId, HttpContext http, HotelCallService calls, CancellationToken ct) =>
+            HotelCallView.From(await calls.CompleteCallbackAsync(Hotel(http), Employee(http), callId, ct)));
 
         // Prise de service : le poste prouve qu'il est autorisé par son secret.
         hotel.MapPost("/duty", async (
-            ClaimsPrincipal user,
+            HttpContext http,
             [FromHeader(Name = DeviceIdHeader)] string? deviceId,
             [FromHeader(Name = DeviceSecretHeader)] string? deviceSecret,
             HotelSetupService setup,
             CancellationToken ct) =>
         {
             var parsedId = Guid.TryParse(deviceId, out var id) ? id : (Guid?)null;
-            return DutyView.From(await setup.StartDutyAsync(Hotel(user), Employee(user), parsedId, deviceSecret, ct));
+            return DutyView.From(await setup.StartDutyAsync(Hotel(http), Employee(http), parsedId, deviceSecret, ct));
         });
 
-        hotel.MapGet("/duty", async (ClaimsPrincipal user, HotelSetupService setup, CancellationToken ct) =>
-            await setup.CurrentDutyAsync(Hotel(user), Employee(user), ct) is { } duty
+        hotel.MapGet("/duty", async (HttpContext http, HotelSetupService setup, CancellationToken ct) =>
+            await setup.CurrentDutyAsync(Hotel(http), Employee(http), ct) is { } duty
                 ? Results.Ok(DutyView.From(duty))
                 : Results.NoContent());
 
-        hotel.MapPost("/duty/heartbeat", async (ClaimsPrincipal user, HotelSetupService setup, CancellationToken ct) =>
-            DutyView.From(await setup.HeartbeatAsync(Hotel(user), Employee(user), ct)));
+        hotel.MapPost("/duty/heartbeat", async (HttpContext http, HotelSetupService setup, CancellationToken ct) =>
+            DutyView.From(await setup.HeartbeatAsync(Hotel(http), Employee(http), ct)));
 
-        hotel.MapDelete("/duty", async (ClaimsPrincipal user, HotelSetupService setup, CancellationToken ct) =>
+        hotel.MapDelete("/duty", async (HttpContext http, HotelSetupService setup, CancellationToken ct) =>
         {
-            await setup.EndDutyAsync(Hotel(user), Employee(user), ct);
+            await setup.EndDutyAsync(Hotel(http), Employee(http), ct);
             return TypedResults.NoContent();
         });
     }
@@ -118,35 +120,35 @@ public static class CallEndpoints
 
     private static void MapHotelSetupRoutes(RouteGroupBuilder hotel)
     {
-        hotel.MapGet("/lines", async (ClaimsPrincipal user, HotelSetupService setup, CancellationToken ct) =>
-            (await setup.ListLinesAsync(Hotel(user), ct)).Select(LineView.From));
+        hotel.MapGet("/lines", async (HttpContext http, HotelSetupService setup, CancellationToken ct) =>
+            (await setup.ListLinesAsync(Hotel(http), ct)).Select(LineView.From));
 
-        hotel.MapPost("/lines", async (LineRequest? body, ClaimsPrincipal user, HotelSetupService setup, CancellationToken ct) =>
+        hotel.MapPost("/lines", async (LineRequest? body, HttpContext http, HotelSetupService setup, CancellationToken ct) =>
         {
-            var line = await setup.CreateLineAsync(Hotel(user), Settings(body), ct);
+            var line = await setup.CreateLineAsync(Hotel(http), Settings(body), ct);
             return TypedResults.Created($"{Prefix}/hotel/lines/{line.Id}", LineView.From(line));
         });
 
-        hotel.MapPut("/lines/{lineId:guid}", async (Guid lineId, LineRequest? body, ClaimsPrincipal user, HotelSetupService setup, CancellationToken ct) =>
-            LineView.From(await setup.UpdateLineAsync(Hotel(user), lineId, Settings(body), ct)));
+        hotel.MapPut("/lines/{lineId:guid}", async (Guid lineId, LineRequest? body, HttpContext http, HotelSetupService setup, CancellationToken ct) =>
+            LineView.From(await setup.UpdateLineAsync(Hotel(http), lineId, Settings(body), ct)));
 
-        hotel.MapPut("/lines/{lineId:guid}/members", async (Guid lineId, MembersRequest? body, ClaimsPrincipal user, HotelSetupService setup, CancellationToken ct) =>
+        hotel.MapPut("/lines/{lineId:guid}/members", async (Guid lineId, MembersRequest? body, HttpContext http, HotelSetupService setup, CancellationToken ct) =>
         {
             var members = body?.EmployeeIds ?? throw Invalid("La liste des membres est requise (vide pour tout retirer).");
-            return LineView.From(await setup.SetMembersAsync(Hotel(user), lineId, members, ct));
+            return LineView.From(await setup.SetMembersAsync(Hotel(http), lineId, members, ct));
         });
 
-        hotel.MapGet("/devices", async (ClaimsPrincipal user, HotelSetupService setup, CancellationToken ct) =>
-            (await setup.ListDevicesAsync(Hotel(user), ct)).Select(DeviceView.From));
+        hotel.MapGet("/devices", async (HttpContext http, HotelSetupService setup, CancellationToken ct) =>
+            (await setup.ListDevicesAsync(Hotel(http), ct)).Select(DeviceView.From));
 
-        hotel.MapPost("/devices", async (DeviceRequest? body, ClaimsPrincipal user, HotelSetupService setup, CancellationToken ct) =>
+        hotel.MapPost("/devices", async (DeviceRequest? body, HttpContext http, HotelSetupService setup, CancellationToken ct) =>
         {
-            var (device, secret) = await setup.RegisterDeviceAsync(Hotel(user), Employee(user), body?.Label ?? string.Empty, ct);
+            var (device, secret) = await setup.RegisterDeviceAsync(Hotel(http), Employee(http), body?.Label ?? string.Empty, ct);
             return TypedResults.Created($"{Prefix}/hotel/devices/{device.Id}", new RegisteredDeviceView(DeviceView.From(device), secret));
         });
 
-        hotel.MapDelete("/devices/{deviceId:guid}", async (Guid deviceId, ClaimsPrincipal user, HotelSetupService setup, CancellationToken ct) =>
-            DeviceView.From(await setup.RevokeDeviceAsync(Hotel(user), Employee(user), deviceId, ct)));
+        hotel.MapDelete("/devices/{deviceId:guid}", async (Guid deviceId, HttpContext http, HotelSetupService setup, CancellationToken ct) =>
+            DeviceView.From(await setup.RevokeDeviceAsync(Hotel(http), Employee(http), deviceId, ct)));
     }
 
     // --------------------------------------------------------- Outils
@@ -154,12 +156,11 @@ public static class CallEndpoints
     // Les politiques ont déjà garanti ces identifiants : les « Require »
     // ne lèvent que si une route est un jour mal protégée (500, pas de fuite).
     private static Guid Guest(ClaimsPrincipal user) => CallerIdentity.RequireSubjectId(user);
-    private static Guid Employee(ClaimsPrincipal user) => CallerIdentity.RequireSubjectId(user);
-    private static Guid Hotel(ClaimsPrincipal user) => CallerIdentity.RequireHotelId(user);
+    private static Guid Employee(HttpContext http) => CallerIdentity.RequireSubjectId(http.User);
+    private static Guid Hotel(HttpContext http) => CallerIdentity.RequireHotelId(http);
 
     private static string ValidReference(string reference) => RequestGuards.ValidReference(reference);
 
-    private static Task<string> GuestTokenAsync(HttpContext http) => RequestGuards.GuestTokenAsync(http);
 
     private static HotelSetupService.LineSettings Settings(LineRequest? body) => body is null
         ? throw Invalid("Les réglages de la ligne sont requis.")

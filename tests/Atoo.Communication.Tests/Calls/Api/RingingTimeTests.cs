@@ -29,7 +29,7 @@ public sealed class RingingTimeTests : IDisposable
 
     private async Task<(Guid CallId, HttpClient Guest)> CallAsync()
     {
-        var (_, reference, guest) = _hotel.Guest(_api.Clock.GetUtcNow());
+        var (_, reference, guest) = await _hotel.GuestAsync(_api.Clock.GetUtcNow());
         var response = await guest.PostAsync($"{Prefix}/client/stays/{reference}/calls", null);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return ((await response.ReadAsync<StartedCallView>()).Call.Id, guest);
@@ -145,7 +145,7 @@ public sealed class RingingTimeTests : IDisposable
         var awa = Guid.NewGuid();
         await _hotel.CreateLineAsync("Réception", isGuestEntry: true, [awa]);
         await _hotel.OnDutyAsync(awa);
-        var (_, reference, guest) = _hotel.Guest(_api.Clock.GetUtcNow());
+        var (_, reference, guest) = await _hotel.GuestAsync(_api.Clock.GetUtcNow());
         using var awaClient = _hotel.Staff(awa);
         var availability = $"{Prefix}/client/stays/{reference}/call-availability";
 

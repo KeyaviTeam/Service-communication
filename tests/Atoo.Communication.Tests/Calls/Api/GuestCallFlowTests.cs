@@ -37,7 +37,7 @@ public sealed class GuestCallFlowTests : IDisposable
         await _hotel.OnDutyAsync(chef);  // de service, autre ligne → ne sonne pas
         // Brice : membre, pas de service → ne sonne pas.
 
-        var (_, reference, guest) = _hotel.Guest(_api.Clock.GetUtcNow());
+        var (_, reference, guest) = await _hotel.GuestAsync(_api.Clock.GetUtcNow());
         var response = await guest.PostAsync($"{Prefix}/client/stays/{reference}/calls", null);
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -54,7 +54,7 @@ public sealed class GuestCallFlowTests : IDisposable
         var awa = Guid.NewGuid();
         await _hotel.CreateLineAsync("Réception", isGuestEntry: true, [awa]);
         await _hotel.OnDutyAsync(awa);
-        var (_, reference, guest) = _hotel.Guest(_api.Clock.GetUtcNow());
+        var (_, reference, guest) = await _hotel.GuestAsync(_api.Clock.GetUtcNow());
 
         var started = await (await guest.PostAsync($"{Prefix}/client/stays/{reference}/calls", null)).ReadAsync<StartedCallView>();
 
@@ -64,27 +64,13 @@ public sealed class GuestCallFlowTests : IDisposable
     }
 
     [Fact]
-    public async Task C_est_le_jeton_du_voyageur_qui_est_transmis_au_service_Reservation()
-    {
-        await _hotel.CreateLineAsync("Réception", isGuestEntry: true, []);
-        var (guestId, reference, guest) = _hotel.Guest(_api.Clock.GetUtcNow());
-
-        await guest.GetAsync($"{Prefix}/client/stays/{reference}/call-availability");
-
-        // Le service Réservation décide seul si la réservation est à lui ;
-        // on ne lui envoie jamais un jeton « de service » tout-puissant.
-        Assert.Contains(_api.Stays.ReceivedTokens, token => token == guest.DefaultRequestHeaders.Authorization!.Parameter);
-        Assert.NotEqual(Guid.Empty, guestId);
-    }
-
-    [Fact]
     public async Task Le_premier_qui_decroche_prend_l_appel_les_autres_postes_se_taisent()
     {
         var (awa, brice) = (Guid.NewGuid(), Guid.NewGuid());
         await _hotel.CreateLineAsync("Réception", isGuestEntry: true, [awa, brice]);
         await _hotel.OnDutyAsync(awa);
         await _hotel.OnDutyAsync(brice);
-        var (_, reference, guest) = _hotel.Guest(_api.Clock.GetUtcNow());
+        var (_, reference, guest) = await _hotel.GuestAsync(_api.Clock.GetUtcNow());
         var call = (await (await guest.PostAsync($"{Prefix}/client/stays/{reference}/calls", null)).ReadAsync<StartedCallView>()).Call;
 
         using var awaClient = _hotel.Staff(awa);
@@ -110,7 +96,7 @@ public sealed class GuestCallFlowTests : IDisposable
         var awa = Guid.NewGuid();
         await _hotel.CreateLineAsync("Réception", isGuestEntry: true, [awa]);
         await _hotel.OnDutyAsync(awa);
-        var (_, reference, guest) = _hotel.Guest(_api.Clock.GetUtcNow());
+        var (_, reference, guest) = await _hotel.GuestAsync(_api.Clock.GetUtcNow());
         var call = (await (await guest.PostAsync($"{Prefix}/client/stays/{reference}/calls", null)).ReadAsync<StartedCallView>()).Call;
         using var awaClient = _hotel.Staff(awa);
         await awaClient.PostAsync($"{Prefix}/hotel/calls/{call.Id}/answer", null);
@@ -128,7 +114,7 @@ public sealed class GuestCallFlowTests : IDisposable
         var awa = Guid.NewGuid();
         await _hotel.CreateLineAsync("Réception", isGuestEntry: true, [awa]);
         await _hotel.OnDutyAsync(awa);
-        var (_, reference, guest) = _hotel.Guest(_api.Clock.GetUtcNow());
+        var (_, reference, guest) = await _hotel.GuestAsync(_api.Clock.GetUtcNow());
         var call = (await (await guest.PostAsync($"{Prefix}/client/stays/{reference}/calls", null)).ReadAsync<StartedCallView>()).Call;
 
         var hangUp = await guest.PostAsync($"{Prefix}/client/calls/{call.Id}/hangup", null);
@@ -141,7 +127,7 @@ public sealed class GuestCallFlowTests : IDisposable
     public async Task Personne_de_service_l_application_propose_un_message()
     {
         await _hotel.CreateLineAsync("Réception", isGuestEntry: true, [Guid.NewGuid()]);
-        var (_, reference, guest) = _hotel.Guest(_api.Clock.GetUtcNow());
+        var (_, reference, guest) = await _hotel.GuestAsync(_api.Clock.GetUtcNow());
 
         var availability = await (await guest.GetAsync($"{Prefix}/client/stays/{reference}/call-availability")).ReadAsync<AvailabilityView>();
         var start = await guest.PostAsync($"{Prefix}/client/stays/{reference}/calls", null);
@@ -158,7 +144,7 @@ public sealed class GuestCallFlowTests : IDisposable
         var awa = Guid.NewGuid();
         await _hotel.CreateLineAsync("Réception", isGuestEntry: true, [awa]);
         await _hotel.OnDutyAsync(awa);
-        var (_, reference, guest) = _hotel.Guest(_api.Clock.GetUtcNow());
+        var (_, reference, guest) = await _hotel.GuestAsync(_api.Clock.GetUtcNow());
 
         var availability = await (await guest.GetAsync($"{Prefix}/client/stays/{reference}/call-availability")).ReadAsync<AvailabilityView>();
 
@@ -174,7 +160,7 @@ public sealed class GuestCallFlowTests : IDisposable
         var awa = Guid.NewGuid();
         await _hotel.CreateLineAsync("Réception", isGuestEntry: true, [awa]);
         await _hotel.OnDutyAsync(awa);
-        var (_, reference, guest) = _hotel.Guest(_api.Clock.GetUtcNow());
+        var (_, reference, guest) = await _hotel.GuestAsync(_api.Clock.GetUtcNow());
 
         await guest.PostAsync($"{Prefix}/client/stays/{reference}/calls", null);
         var second = await guest.PostAsync($"{Prefix}/client/stays/{reference}/calls", null);
@@ -189,7 +175,7 @@ public sealed class GuestCallFlowTests : IDisposable
         var awa = Guid.NewGuid();
         await _hotel.CreateLineAsync("Réception", isGuestEntry: true, [awa]);
         await _hotel.OnDutyAsync(awa);
-        var (_, reference, guest) = _hotel.Guest(_api.Clock.GetUtcNow());
+        var (_, reference, guest) = await _hotel.GuestAsync(_api.Clock.GetUtcNow());
 
         for (var i = 0; i < CallLimits.MaxAttemptsPerWindow; i++)
         {
@@ -208,7 +194,7 @@ public sealed class GuestCallFlowTests : IDisposable
         var awa = Guid.NewGuid();
         await _hotel.CreateLineAsync("Réception", isGuestEntry: true, [awa]);
         await _hotel.OnDutyAsync(awa);
-        var (_, reference, guest) = _hotel.Guest(_api.Clock.GetUtcNow(), arrivalInDays: 10);
+        var (_, reference, guest) = await _hotel.GuestAsync(_api.Clock.GetUtcNow(), arrivalInDays: 10);
 
         var response = await guest.PostAsync($"{Prefix}/client/stays/{reference}/calls", null);
 
@@ -219,24 +205,10 @@ public sealed class GuestCallFlowTests : IDisposable
     [Fact]
     public async Task L_hotel_sans_ligne_d_entree_ne_prend_pas_encore_les_appels()
     {
-        var (_, reference, guest) = _hotel.Guest(_api.Clock.GetUtcNow());
+        var (_, reference, guest) = await _hotel.GuestAsync(_api.Clock.GetUtcNow());
 
         var availability = await (await guest.GetAsync($"{Prefix}/client/stays/{reference}/call-availability")).ReadAsync<AvailabilityView>();
 
         Assert.Equal("NO_GUEST_LINE", availability.Reason);
-    }
-
-    [Fact]
-    public async Task Service_Reservation_en_panne_503_et_non_404()
-    {
-        var (_, reference, guest) = _hotel.Guest(_api.Clock.GetUtcNow());
-        _api.Stays.IsDown = true;
-
-        var response = await guest.PostAsync($"{Prefix}/client/stays/{reference}/calls", null);
-
-        // Une panne n'est pas « réservation introuvable » : l'application
-        // doit proposer de réessayer, pas dire au voyageur qu'il n'a rien réservé.
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
-        Assert.Equal("RESERVATION_SERVICE_UNAVAILABLE", await response.ProblemCodeAsync());
     }
 }

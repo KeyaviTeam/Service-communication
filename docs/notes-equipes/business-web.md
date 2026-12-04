@@ -3,7 +3,10 @@
 **En bref :** la réception reçoit les appels des voyageurs et leurs messages
 **dans Business**. Les postes qui sonnent sont choisis par l'hôtel ; on ne
 fait jamais sonner un téléphone personnel par défaut. L'appli peut commencer
-**tout de suite** avec l'outil de démo (jetons `gerant`, `receptionniste`…).
+**tout de suite** avec les outils de développement : vrais jetons du
+Keycloak local (`gerant`, `receptionniste`) et droits de test (README du
+service). Chaque requête de l'hôtel porte l'en-tête `X-Establishment-Id`
+(l'hôtel choisi), et le canal temps réel `?establishmentId=`.
 
 ## À faire
 
@@ -32,8 +35,9 @@ fait jamais sonner un téléphone personnel par défaut. L'appli peut commencer
 
 ### 3. Recevoir un appel
 
-- Canal temps réel `@microsoft/signalr` sur `/hubs/communication`, jeton
-  dans `accessTokenFactory`. À chaque (re)connexion, relire l'état par l'API.
+- Canal temps réel `@microsoft/signalr` sur
+  `/hubs/communication?establishmentId=<hôtel>`, jeton dans
+  `accessTokenFactory`. Changer d'hôtel = rouvrir la connexion. À chaque (re)connexion, relire l'état par l'API.
 - `CallRinging` → sonner et afficher le nom du voyageur, sa chambre, sa
   réservation. `CallStopRinging` → arrêter (décroché ailleurs, annulé, manqué).
 - Décrocher : `POST /hotel/calls/{id}/answer` → `media: { url, token, room }`,
@@ -60,5 +64,6 @@ navigateur bloque les requêtes. En local, `http://localhost:5173` l'est déjà.
 
 ## Erreurs
 
-`problem+json` avec un `code` stable et un `title` prêt à montrer. Sur un
-**429**, respecter l'en-tête `Retry-After`.
+Format commun des services Atoo : un `code` stable et un `message` prêt à
+montrer ; `403 ESTABLISHMENT_ACCESS_DENIED` ou `INSUFFICIENT_PERMISSION` si
+l'employé n'a pas accès. Citer `X-Trace-Id` au support. Sur un **429**, respecter l'en-tête `Retry-After`.

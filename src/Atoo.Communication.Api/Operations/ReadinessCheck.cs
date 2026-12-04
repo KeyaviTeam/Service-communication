@@ -9,10 +9,9 @@ namespace Atoo.Communication.Api.Operations;
 /// de laisser chaque requête échouer.
 /// </summary>
 /// <remarks>
-/// Volontairement limité à la base. Le service Réservation et LiveKit n'en
-/// font pas partie : s'ils tombent, ce service reste utile (lire ses
-/// messages, répondre, raccrocher) et le dit par un code clair
-/// (<c>RESERVATION_SERVICE_UNAVAILABLE</c>). Le retirer du trafic pour une
+/// Volontairement limité à la base. RabbitMQ et LiveKit n'en font pas
+/// partie : s'ils tombent, ce service reste utile (lire ses messages,
+/// répondre, raccrocher). Le retirer du trafic pour une
 /// panne qui n'est pas la sienne aggraverait la situation.
 /// </remarks>
 public sealed class ReadinessCheck(CommunicationDbContext db) : IHealthCheck

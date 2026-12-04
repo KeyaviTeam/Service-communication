@@ -39,7 +39,7 @@ public sealed class BusinessMetricsTests : IDisposable
         var awa = Guid.NewGuid();
         await _hotel.CreateLineAsync("Réception", isGuestEntry: true, [awa]);
         await _hotel.OnDutyAsync(awa);
-        var (_, reference, guest) = _hotel.Guest(_api.Clock.GetUtcNow());
+        var (_, reference, guest) = await _hotel.GuestAsync(_api.Clock.GetUtcNow());
 
         var call = await (await guest.PostAsync($"{Prefix}/client/stays/{reference}/calls", null)).ReadAsync<StartedCallView>();
         using var staff = _hotel.Staff(awa);
@@ -64,7 +64,7 @@ public sealed class BusinessMetricsTests : IDisposable
         var awa = Guid.NewGuid();
         await _hotel.CreateLineAsync("Réception", isGuestEntry: true, [awa], ringTimeoutSeconds: 20);
         await _hotel.OnDutyAsync(awa);
-        var (_, reference, guest) = _hotel.Guest(_api.Clock.GetUtcNow());
+        var (_, reference, guest) = await _hotel.GuestAsync(_api.Clock.GetUtcNow());
         await guest.PostAsync($"{Prefix}/client/stays/{reference}/calls", null);
 
         _api.Clock.Advance(TimeSpan.FromSeconds(21));
@@ -79,7 +79,7 @@ public sealed class BusinessMetricsTests : IDisposable
     {
         using var sent = TestMetrics.Collect(_api.Services, "atoo.messages.sent");
         var scenario = new MessagingScenario(_api);
-        var (_, reference, guest) = scenario.Guest();
+        var (_, reference, guest) = await scenario.GuestAsync();
         var conversation = await MessagingScenario.OpenStayAsync(guest, reference);
         var clientMessageId = Guid.NewGuid();
 

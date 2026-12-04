@@ -1,5 +1,7 @@
 using Atoo.Communication.Api.Calls.Domain;
 using Atoo.Communication.Api.Messaging.Domain;
+using Atoo.Communication.Api.Staff;
+using Atoo.Communication.Api.Stays;
 using Microsoft.EntityFrameworkCore;
 
 namespace Atoo.Communication.Api.Persistence;
@@ -8,7 +10,8 @@ namespace Atoo.Communication.Api.Persistence;
 /// Base de données du service Communication. Elle n'appartient qu'à ce
 /// service : aucun autre service ne la lit ni ne l'écrit, et elle n'a aucune
 /// clé étrangère vers une autre base. Les hôtels, employés et réservations
-/// sont désignés par leurs identifiants publics.
+/// sont désignés par leurs identifiants publics. Les droits du personnel y
+/// sont une COPIE, tenue à jour par message.
 /// </summary>
 public sealed class CommunicationDbContext(DbContextOptions<CommunicationDbContext> options) : DbContext(options)
 {
@@ -18,6 +21,9 @@ public sealed class CommunicationDbContext(DbContextOptions<CommunicationDbConte
     public DbSet<GuestCall> GuestCalls => Set<GuestCall>();
     public DbSet<Conversation> Conversations => Set<Conversation>();
     public DbSet<Message> Messages => Set<Message>();
+    public DbSet<StaffAccess> StaffAccess => Set<StaffAccess>();
+    public DbSet<ProcessedMessage> ProcessedMessages => Set<ProcessedMessage>();
+    public DbSet<Stay> Stays => Set<Stay>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

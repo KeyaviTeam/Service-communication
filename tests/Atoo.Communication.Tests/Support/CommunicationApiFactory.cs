@@ -1,16 +1,21 @@
 using System.Globalization;
 using Atoo.Communication.Api.Calls.Application;
+using Atoo.Communication.Api.Security;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 
 namespace Atoo.Communication.Tests.Support;
 
 /// <summary>
-/// Démarre le vrai service en mémoire, avec sa vraie chaîne de sécurité,
-/// et des secrets de test.
+/// Démarre le vrai service en mémoire, avec sa vraie chaîne de sécurité. Une
+/// seule différence avec la production côté sécurité : les clés publiques
+/// des realms sont données directement, au lieu d'être lues chez Keycloak.
 /// </summary>
 /// <remarks>
 /// Seul le minuteur de sonnerie est retiré : il tournerait chaque seconde
@@ -24,11 +29,6 @@ public class CommunicationApiFactory : WebApplicationFactory<Program>
     public const string LiveKitUrl = "wss://livekit.atoo.test";
     public const string LiveKitApiKey = "cle-livekit-de-test";
     public const string LiveKitApiSecret = "secret-livekit-de-test-uniquement-0123456789";
-
-    /// <summary>Secret injecté ; une sous-classe peut en fournir un mauvais.</summary>
-    protected virtual string JwtSecret => TestTokens.Secret;
-
-    protected virtual bool BackofficeMfaRequired => false;
 
     /// <summary>
     /// Limite générale de requêtes par compte. Très haute par défaut : les
@@ -49,12 +49,14 @@ public class CommunicationApiFactory : WebApplicationFactory<Program>
         // « Production » : on teste le comportement réel, pas celui de
         // développement (qui affiche par exemple les traces de pile).
         builder.UseEnvironment("Production");
-        builder.UseSetting("Atoo:Jwt:Secret", JwtSecret);
-        builder.UseSetting("Atoo:Jwt:Issuer", TestTokens.Issuer);
-        builder.UseSetting("Atoo:Jwt:BackofficeMfaRequired", BackofficeMfaRequired.ToString());
+        builder.UseSetting("Atoo:Keycloak:BusinessIssuer", TestTokens.BusinessIssuer);
+        builder.UseSetting("Atoo:Keycloak:ClientIssuer", TestTokens.ClientIssuer);
         builder.UseSetting("Atoo:Cors:AllowedOrigins:0", AllowedOrigin);
         builder.UseSetting("ConnectionStrings:Communication", ConnectionString);
-        builder.UseSetting("ReservationService:BaseUrl", "https://reservation.atoo.test");
+        // Aucune connexion à RabbitMQ : les tests passent les messages
+        // directement au traitement (CallsApi.PublishAsync), et le câblage
+        // RabbitMQ a ses propres tests.
+        builder.UseSetting("RabbitMq:Enabled", "false");
         builder.UseSetting("LiveKit:Url", LiveKitUrl);
         builder.UseSetting("LiveKit:ApiKey", LiveKitApiKey);
         builder.UseSetting("LiveKit:ApiSecret", LiveKitApiSecret);
@@ -66,6 +68,24 @@ public class CommunicationApiFactory : WebApplicationFactory<Program>
         {
             var timer = services.Single(s => s.ServiceType == typeof(IHostedService) && s.ImplementationType == typeof(RingingTimer));
             services.Remove(timer);
+
+            TrustTestKey(services, KeycloakAuthentication.BusinessScheme, TestTokens.BusinessIssuer);
+            TrustTestKey(services, KeycloakAuthentication.ClientScheme, TestTokens.ClientIssuer);
         });
     }
+
+    /// <summary>
+    /// Ce que Keycloak publierait à l'adresse du realm : son émetteur et sa
+    /// clé publique. Le service ne fait alors aucun appel réseau.
+    /// </summary>
+    private static void TrustTestKey(IServiceCollection services, string scheme, string issuer) =>
+        services.PostConfigure<JwtBearerOptions>(scheme, bearer =>
+        {
+            var published = new OpenIdConnectConfiguration { Issuer = issuer };
+            published.SigningKeys.Add(TestTokens.PublishedKey());
+            bearer.Configuration = published;
+            // Le gestionnaire créé d'après l'adresse du realm irait la lire sur
+            // le réseau : on le remplace par un gestionnaire figé.
+            bearer.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(published);
+        });
 }

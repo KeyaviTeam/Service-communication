@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Atoo.Communication.Tests.Security;
 
 /// <summary>
@@ -28,20 +30,13 @@ public sealed class DevToolsIsolationTests
         Assert.DoesNotContain("ProjectReference", project, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void Le_faux_service_Reservation_n_est_pas_dans_la_configuration_du_service()
+    /// <summary>
+    /// Cherchée depuis ce fichier source (chemin connu à la compilation) :
+    /// marche quel que soit le dossier de sortie des tests.
+    /// </summary>
+    private static string FindRepositoryRoot([CallerFilePath] string sourceFile = "")
     {
-        // Seul le profil de lancement local « sans-spring » le désigne ; aucun
-        // fichier de configuration (donc aucune image) ne pointe vers lui.
-        foreach (var file in Directory.GetFiles(Path.Combine(Root, "src", "Atoo.Communication.Api"), "appsettings*.json"))
-        {
-            Assert.DoesNotContain(":8089", File.ReadAllText(file), StringComparison.Ordinal);
-        }
-    }
-
-    private static string FindRepositoryRoot()
-    {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        var directory = new DirectoryInfo(Path.GetDirectoryName(sourceFile)!);
         while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Atoo.Communication.slnx")))
         {
             directory = directory.Parent;

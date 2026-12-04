@@ -1,66 +1,66 @@
-# Note à l'équipe Authentification
+# Note : identité (Keycloak) et droits du personnel
 
-**En bref :** le service Communication vérifie lui-même les jetons d'accès
-émis par Spring. Il a besoin de **deux claims** et de **trois permissions**
-qui n'existent pas encore, et du **secret de développement** partagé.
+**En bref :** le service vérifie lui-même les jetons Keycloak, avec les clés
+publiques des realms. Il lui faut trois permissions dans les droits du
+personnel, et un second facteur pour les agents ATOO.
 
-## À faire (bloquant)
+## Keycloak (atoo-infra) : déjà en place
 
-1. **Jeton employé : ajouter `establishmentPublicId`**, l'identifiant public
-   (UUID) de l'hôtel de l'employé. Sans lui, un employé ne peut **rien** faire
-   dans ce service. On n'utilise jamais l'identifiant interne
-   (`establishmentId`) : entre services, uniquement des identifiants publics.
-2. **`sub` = UUID public du compte, pour les trois types** (CLIENT, EMPLOYEE,
-   BACKOFFICE). Un `sub` qui n'est pas un UUID (téléphone, identifiant
-   numérique) est refusé.
-3. **Nouvelles permissions**, dans le claim `permissions` (liste) :
+| Qui | Realm | Application (`azp`) | Rôle |
+| --- | --- | --- | --- |
+| Voyageur | `client` | `atoo-mobile` | `client` |
+| Employé d'hôtel | `business` | `atoo-business` | `hotel-staff` |
+| Agent ATOO | `business` | `atoo-backoffice` | `atoo-admin` |
 
-   | Permission | Pour | À qui |
-   | --- | --- | --- |
-   | `calls.answer` | décrocher, prendre son service | réceptionnistes |
-   | `calls.manage` | configurer lignes et postes autorisés | gérants |
-   | `messages.reply` | lire et répondre aux messages des voyageurs | réceptionnistes, gérants |
-   | `support.conversations` | répondre au support ATOO | rôles back-office `SUPPORT` et `ADMIN` |
+Tout autre jeton est refusé (401) : comptes de service, `atoo-admin` venu
+d'une autre application, jeton du back-office sans `atoo-admin`. Un agent
+n'entre qu'aux conversations de support, jamais chez un hôtel ni chez un
+voyageur.
 
-   Le propriétaire (`isOwner: true`) a toutes les permissions hôtelières,
-   comme chez vous.
-4. **Partager la valeur de développement de `JWT_SECRET`** avec qui fait
-   tourner le service Communication en local (jamais celle de production).
+## À faire (atoo-infra) : second facteur des agents
 
-## Ce qui est déjà vérifié chez nous (aligné sur `JwtService.parseAny`)
+Un agent ATOO lit les conversations de support de tous les hôtels. Son
+compte doit exiger un second facteur (OTP) dans le realm `business`, au
+moins pour le rôle `atoo-admin`. Ce n'est pas encore configuré dans
+`keycloak/realms/business-realm.json`. Le service ne le vérifie pas
+lui-même : c'est à Keycloak de ne pas délivrer le jeton sans lui.
 
-HS256 uniquement · émetteur `atoo-backend` · expiration obligatoire (30 s de
-tolérance) · `tokenType = ACCESS` (un jeton de rafraîchissement est refusé) ·
-`principalType` parmi `CLIENT`, `EMPLOYEE`, `BACKOFFICE` · second facteur
-exigé pour le back-office si `Atoo__Jwt__BackofficeMfaRequired=true` (claim
-`mfa: true`).
+## Droits du personnel (Hébergement) : à faire, bloquant pour l'hôtel
+
+Le service lit les droits dans le message `staff.access.updated` (exchange
+`atoo.catalogue`, file `communication.catalogue-events`). Ce message doit
+pouvoir porter :
+
+| Permission | Pour | À qui |
+| --- | --- | --- |
+| `calls.answer` | décrocher, prendre son service | réception |
+| `calls.manage` | configurer lignes et postes autorisés | gérants |
+| `messages.reply` | lire et répondre aux messages des voyageurs | réception, gérants |
+
+Le propriétaire (`owner: true`) les a d'office.
 
 ## Comment vérifier
-
-Avec un jeton émis par votre service en local :
 
 ```http
 GET http://localhost:5080/api/v1/communication/session
 Authorization: Bearer <jeton>
 ```
 
-La réponse dit pour qui le service vous prend : `principalType`, `subject`
-(le `sub`) et `establishmentId` (votre `establishmentPublicId`, vide s'il
-manque). 401 = jeton refusé (secret, émetteur, type ou `sub`). Les
-permissions se vérifient ensuite sur les routes elles-mêmes : 403 si elle
-manque.
+La réponse dit pour qui le service vous prend (`kind` : `GUEST`, `STAFF` ou
+`AGENT`, `subject`). Puis, pour un employé :
 
-## Recommandé, non bloquant
+```http
+GET http://localhost:5080/api/v1/communication/hotel/calls
+Authorization: Bearer <jeton>
+X-Establishment-Id: <identifiant de l'hôtel>
+```
 
-- **Signature asymétrique (RS256/ES256 + JWKS).** Aujourd'hui chaque service
-  qui vérifie les jetons détient le secret, donc pourrait aussi en fabriquer.
-  Avec une clé publique, seul Spring signe. Ce service s'adaptera dès que
-  vous la publierez.
-- **Audience (`aud`)** : qu'un jeton destiné à un service n'en ouvre pas un autre.
+200 avec la permission ; 403 `ESTABLISHMENT_ACCESS_DENIED` ou
+`INSUFFICIENT_PERMISSION` sinon. En local, les outils de développement
+donnent des jetons et des droits de test (README, « Outils de développement »).
 
 ## À décider ensemble
 
-- **Push des messages** : les jetons Expo des téléphones sont gérés avec les
-  comptes. Est-ce votre service qui enverra les push ? Ce service publierait
-  un événement « nouveau message » (destinataire, aperçu de 80 caractères,
-  lien vers la conversation).
+- **Push des messages** : qui enverra les push aux téléphones ? Ce service
+  publierait un événement « nouveau message » (destinataire, aperçu de 80
+  caractères, lien vers la conversation).

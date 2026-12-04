@@ -33,7 +33,7 @@ public sealed class CallAccessTests : IDisposable
         var awa = Guid.NewGuid();
         await _hotel.CreateLineAsync("Réception", isGuestEntry: true, [awa]);
         await _hotel.OnDutyAsync(awa);
-        var (_, reference, guest) = _hotel.Guest(_api.Clock.GetUtcNow());
+        var (_, reference, guest) = await _hotel.GuestAsync(_api.Clock.GetUtcNow());
         var response = await guest.PostAsync($"{Prefix}/client/stays/{reference}/calls", null);
         return ((await response.ReadAsync<StartedCallView>()).Call.Id, awa, guest);
     }
@@ -44,7 +44,7 @@ public sealed class CallAccessTests : IDisposable
     public async Task La_reservation_d_un_autre_voyageur_est_introuvable()
     {
         await _hotel.CreateLineAsync("Réception", isGuestEntry: true, []);
-        var (_, reference, _) = _hotel.Guest(_api.Clock.GetUtcNow());
+        var (_, reference, _) = await _hotel.GuestAsync(_api.Clock.GetUtcNow());
         using var intruder = _api.ClientFor(TestTokens.Client(Guid.NewGuid().ToString()));
 
         var response = await intruder.PostAsync($"{Prefix}/client/stays/{reference}/calls", null);
@@ -87,13 +87,11 @@ public sealed class CallAccessTests : IDisposable
     public async Task Une_reference_hors_format_est_refusee_avant_d_aller_plus_loin(string reference)
     {
         using var guest = _api.ClientFor(TestTokens.Client(Guid.NewGuid().ToString()));
-        var before = _api.Stays.ReceivedTokens.Count;
 
         var response = await guest.PostAsync($"{Prefix}/client/stays/{reference}/calls", null);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal("INVALID_REQUEST", await response.ProblemCodeAsync());
-        Assert.Equal(before, _api.Stays.ReceivedTokens.Count);
     }
 
     [Fact]
@@ -195,9 +193,10 @@ public sealed class CallAccessTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, duty.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, answer.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, list.StatusCode);
-        // Refus d'accès, pas refus métier : aucune règle n'a été évaluée.
-        Assert.Null(await duty.ProblemCodeAsync());
-        Assert.Null(await answer.ProblemCodeAsync());
+        // Refus d'accès, pas refus métier : aucune règle n'a été évaluée,
+        // c'est la permission qui manque.
+        Assert.Equal("INSUFFICIENT_PERMISSION", await duty.ProblemCodeAsync());
+        Assert.Equal("INSUFFICIENT_PERMISSION", await answer.ProblemCodeAsync());
     }
 
     [Fact]
@@ -261,7 +260,7 @@ public sealed class CallAccessTests : IDisposable
         var awa = Guid.NewGuid();
         await _hotel.CreateLineAsync("Réception", isGuestEntry: true, [awa]);
         var device = await _hotel.OnDutyAsync(awa);
-        var (_, reference, guest) = _hotel.Guest(_api.Clock.GetUtcNow());
+        var (_, reference, guest) = await _hotel.GuestAsync(_api.Clock.GetUtcNow());
         using var manager = _hotel.Manager;
         using var awaClient = _hotel.Staff(awa);
 

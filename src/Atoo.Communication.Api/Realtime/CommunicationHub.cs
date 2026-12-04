@@ -1,6 +1,6 @@
 using System.Security.Claims;
 using Atoo.Communication.Api.Security;
-using Microsoft.AspNetCore.Authorization;
+using Atoo.Communication.Api.Staff;
 using Microsoft.AspNetCore.SignalR;
 
 namespace Atoo.Communication.Api.Realtime;
@@ -16,18 +16,20 @@ namespace Atoo.Communication.Api.Realtime;
 /// contrôles. Il n'y a donc rien à attaquer ici.
 /// </para>
 /// <para>
-/// À la connexion, chacun rejoint uniquement SES groupes, d'après son jeton.
-/// Un message n'est jamais diffusé à tous.
+/// La connexion passe d'abord par la politique <see cref="AtooPolicies.Realtime"/>
+/// (posée sur la route du hub) : jeton Keycloak, puis pour un employé, ses
+/// droits sur l'hôtel désigné (<c>?establishmentId=</c>). À la connexion,
+/// chacun rejoint uniquement SES groupes. Rien n'est jamais diffusé à tous.
 /// </para>
 /// </remarks>
-[Authorize]
 public sealed class CommunicationHub : Hub
 {
     public override async Task OnConnectedAsync()
     {
-        var groups = HubGroups.For(Context.User!);
+        var http = Context.GetHttpContext();
+        var groups = HubGroups.For(Context.User!, http is null ? null : CallerIdentity.VerifiedStaff(http));
 
-        // Agent ATOO sans permission de support, employé sans hôtel : rien à recevoir ici.
+        // Ne devrait pas arriver après la politique ; si c'était le cas, rien à recevoir.
         if (groups.Count == 0)
         {
             Context.Abort();
@@ -51,33 +53,46 @@ public static class HubGroups
     /// <summary>Un voyageur : ses appels et ses conversations.</summary>
     public static string Guest(Guid guestId) => $"guest:{guestId}";
 
-    /// <summary>Un employé : les appels qui sonnent chez lui.</summary>
-    public static string Employee(Guid employeeId) => $"employee:{employeeId}";
+    /// <summary>
+    /// Un employé, pour UN hôtel : les appels qui sonnent chez lui dans cet
+    /// hôtel. Connecté pour un autre hôtel où il travaille aussi, il ne les
+    /// reçoit pas (il ne pourrait pas y décrocher sans changer d'hôtel).
+    /// </summary>
+    public static string Employee(Guid hotelId, Guid employeeId) => $"employee:{hotelId}:{employeeId}";
 
     /// <summary>Les employés d'un hôtel qui répondent aux messages.</summary>
     public static string HotelMessages(Guid hotelId) => $"hotel-messages:{hotelId}";
 
-    /// <summary>Les groupes que ce jeton autorise, et seulement ceux-là.</summary>
-    public static IReadOnlyList<string> For(ClaimsPrincipal user)
+    /// <summary>Les groupes que cet appelant peut rejoindre, et seulement ceux-là.</summary>
+    /// <param name="verifiedStaff">
+    /// Les droits que la politique a vérifiés pour l'employé sur l'hôtel
+    /// désigné ; <c>null</c> pour un voyageur ou un agent.
+    /// </param>
+    public static IReadOnlyList<string> For(ClaimsPrincipal user, StaffAccess? verifiedStaff)
     {
         if (CallerIdentity.SubjectId(user) is not { } subject)
         {
             return [];
         }
-        if (user.HasClaim(AtooClaims.PrincipalType, PrincipalTypes.Client))
+        switch (CallerIdentity.Kind(user))
         {
-            return [Guest(subject)];
+            case CallerKinds.Guest:
+                return [Guest(subject)];
+            case CallerKinds.Agent:
+                return [AtooSupport];
+            case CallerKinds.Staff when verifiedStaff is { } access:
+                var groups = new List<string>();
+                if (access.Allows(AtooPermissions.CallsAnswer))
+                {
+                    groups.Add(Employee(access.EstablishmentId, subject));
+                }
+                if (access.Allows(AtooPermissions.MessagesReply))
+                {
+                    groups.Add(HotelMessages(access.EstablishmentId));
+                }
+                return groups;
+            default:
+                return [];
         }
-        if (CallerIdentity.IsHotelEmployee(user))
-        {
-            return CallerIdentity.HasPermission(user, AtooPermissions.MessagesReply)
-                ? [Employee(subject), HotelMessages(CallerIdentity.RequireHotelId(user))]
-                : [Employee(subject)];
-        }
-        if (CallerIdentity.IsSupportAgent(user))
-        {
-            return [AtooSupport];
-        }
-        return [];
     }
 }
