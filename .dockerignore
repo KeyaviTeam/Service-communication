@@ -5,3 +5,8 @@
 .git/
 tests/
 *.md
+
+# Jenkins : SDK .NET installé dans l espace de travail, résultats des tests
+.dotnet/
+dotnet-install.sh
+test-results/

@@ -256,3 +256,18 @@ reverse proxy ne doivent pas enregistrer ces paramètres. Un employé n'y entre
 qu'avec `calls.answer` ou `messages.reply` sur l'hôtel désigné, et la
 connexion est fermée quand le jeton expire. Un refus n'explique jamais
 pourquoi le jeton est invalide.
+
+## Déploiement (VPS, environnement dev)
+
+Sur la branche `dev`, le `Jenkinsfile` lance les tests, publie l'image
+`ghcr.io/keyaviteam/atoo-communication` (tags `dev` et `dev-<commit>`) puis
+relance le service dans la plateforme d'atoo-infra
+(`/docker/atoo/dev/platform`, service `communication`, profil `dotnet`).
+
+- **Migrations** : l'image contient un bundle EF (`/app/efbundle`). Le
+  conteneur `communication-migrations` le lance à chaque déploiement avec le compte
+  `communication_flyway` ; le service ne démarre qu'après leur réussite et tourne
+  avec `communication_app`. En local, `DevTools migrer` reste le moyen habituel.
+- **Configuration** : les variables du service sont posées dans
+  `atoo-infra/deploy/dev/compose.yaml` (secrets dans le `.env` du VPS).
+- Mode d'emploi complet : `atoo-infra/docs/deploiement-dev.md`.

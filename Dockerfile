@@ -18,6 +18,17 @@ COPY src/ src/
 RUN dotnet publish src/Atoo.Communication.Api/Atoo.Communication.Api.csproj \
     --configuration Release --no-restore --output /app
 
+# Migrations : un « bundle » EF (exécutable autonome) qui crée ou met à jour
+# les tables. Lancé au déploiement avec le compte communication_flyway, le seul qui
+# peut modifier le schéma (voir le Jenkinsfile et atoo-infra/deploy) ; le
+# service, lui, tourne avec communication_app. La chaîne de connexion factice sert
+# seulement à construire le bundle : la vraie est donnée avec --connection.
+COPY dotnet-tools.json ./
+RUN dotnet tool restore \
+    && ConnectionStrings__Communication="Host=build;Database=build" \
+       dotnet ef migrations bundle --project src/Atoo.Communication.Api --configuration Release \
+       --output /app/efbundle --force
+
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 COPY --from=build /app ./
