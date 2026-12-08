@@ -33,6 +33,13 @@ pipeline {
         disableConcurrentBuilds()
     }
 
+    // Jenkins n'écoute que sur 127.0.0.1 du VPS : pas de webhook GitHub
+    // possible. Il regarde la branche toutes les 5 minutes et lance le job
+    // s'il y a un nouveau commit (actif après le premier lancement manuel).
+    triggers {
+        pollSCM('H/5 * * * *')
+    }
+
     stages {
         stage('Contexte') {
             steps {
