@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 using Microsoft.Extensions.Options;
+using Npgsql;
 
 namespace Atoo.Communication.Api.Persistence;
 
@@ -37,8 +38,19 @@ public static class DatabaseSetup
     /// <summary>Réglages communs au service et à l'outil de migration.</summary>
     internal static void Configure(DbContextOptionsBuilder options, string connectionString) =>
         options
-            .UseNpgsql(connectionString)
+            .UseNpgsql(WithoutKerberos(connectionString))
             .UseSnakeCaseNamingConvention();
+
+    /// <summary>
+    /// La base s'ouvre par mot de passe. Sans ce réglage, Npgsql essaie
+    /// d'abord Kerberos et écrit une erreur au démarrage (bibliothèque
+    /// libgssapi absente de l'image).
+    /// </summary>
+    internal static string WithoutKerberos(string connectionString) =>
+        new NpgsqlConnectionStringBuilder(connectionString)
+        {
+            GssEncryptionMode = GssEncryptionMode.Disable,
+        }.ConnectionString;
 }
 
 /// <summary>

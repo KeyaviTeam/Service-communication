@@ -47,6 +47,7 @@ public sealed partial class CallTimeouts(
         var tooLongSince = now - GuestCall.MaxDuration;
         var tooLong = await db.GuestCalls
             .Where(c => c.Status == CallStatus.Answered && c.AnsweredAt <= tooLongSince)
+            .OrderBy(c => c.AnsweredAt)
             .Select(c => c.Id)
             .Take(BatchSize)
             .ToListAsync(cancellationToken);
