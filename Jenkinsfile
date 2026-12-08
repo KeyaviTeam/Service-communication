@@ -25,6 +25,10 @@ pipeline {
         DOTNET_ROOT  = "${WORKSPACE}/.dotnet"
         DOTNET_CLI_TELEMETRY_OPTOUT = '1'
         DOTNET_NOLOGO = '1'
+        // Le conteneur Jenkins n'a pas libicu : .NET tourne sans données de
+        // langue (le code n'utilise que InvariantCulture). Tests seulement :
+        // l'image du service, elle, a ses propres bibliothèques.
+        DOTNET_SYSTEM_GLOBALIZATION_INVARIANT = '1'
     }
 
     options {
