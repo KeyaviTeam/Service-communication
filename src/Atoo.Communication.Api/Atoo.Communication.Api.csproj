@@ -8,7 +8,7 @@
   <!-- Versions exactes : une mise à jour est une décision, pas un hasard de restauration. -->
   <ItemGroup>
     <PackageReference Include="EFCore.NamingConventions" Version="10.0.1" />
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
@@ -17,6 +17,8 @@
     <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
     <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
     <PackageReference Include="RabbitMQ.Client" Version="7.1.2" />
+    <!-- Faille CVE-2026-128145 (GHSA-jhxf-6qff-p2jg) : version corrigée imposée au paquet tiré par une dépendance (10.0.2), sinon l'audit NuGet fait échouer la restauration. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 
   <!-- Les tests vérifient aussi des réglages internes (filtre d'index, configuration de la base). -->
