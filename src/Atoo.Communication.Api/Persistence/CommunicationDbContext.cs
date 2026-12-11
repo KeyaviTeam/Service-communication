@@ -24,6 +24,7 @@ public sealed class CommunicationDbContext(DbContextOptions<CommunicationDbConte
     public DbSet<StaffAccess> StaffAccess => Set<StaffAccess>();
     public DbSet<ProcessedMessage> ProcessedMessages => Set<ProcessedMessage>();
     public DbSet<Stay> Stays => Set<Stay>();
+    public DbSet<OutboxMessage> Outbox => Set<OutboxMessage>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

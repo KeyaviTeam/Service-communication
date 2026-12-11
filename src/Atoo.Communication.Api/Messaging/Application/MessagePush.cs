@@ -1,4 +1,6 @@
+using Atoo.Communication.Api.Events;
 using Atoo.Communication.Api.Messaging.Domain;
+using Atoo.Communication.Api.Persistence;
 
 namespace Atoo.Communication.Api.Messaging.Application;
 
@@ -8,6 +10,8 @@ namespace Atoo.Communication.Api.Messaging.Application;
 /// </summary>
 /// <param name="RecipientSide">Qui doit être prévenu : le voyageur, l'hôtel ou ATOO.</param>
 /// <param name="Preview">Début du message (80 caractères), pour la notification.</param>
+/// <param name="GuestName">Nom du voyageur, pour le titre côté hôtel.</param>
+/// <param name="Reference">Réservation concernée, pour ouvrir la bonne conversation.</param>
 public sealed record MessagePushEvent(
     Guid ConversationId,
     Guid MessageId,
@@ -15,32 +19,54 @@ public sealed record MessagePushEvent(
     ConversationSide RecipientSide,
     Guid? GuestId,
     Guid? HotelId,
-    string Preview);
+    string Preview,
+    string? GuestName = null,
+    string? Reference = null);
 
 /// <summary>
-/// Remet l'événement au service qui détient les téléphones (jetons Expo).
+/// Remet l'événement au service Notification, qui détient les téléphones
+/// (jetons Expo) et les appareils Business.
 /// </summary>
-/// <remarks>
-/// QUEL service envoie les push dans la nouvelle architecture n'est pas
-/// encore décidé (contrat des messages, §7). D'ici là, l'événement est
-/// seulement journalisé (<see cref="LogOnlyMessagePush"/>). Brancher le vrai
-/// destinataire ne touchera que cette interface.
-/// </remarks>
 public interface IMessagePush
 {
     Task PublishAsync(MessagePushEvent pushEvent, CancellationToken cancellationToken);
 }
 
-/// <summary>En attendant la décision : on trace qu'un push AURAIT été envoyé, sans le texte.</summary>
-public sealed partial class LogOnlyMessagePush(ILogger<LogOnlyMessagePush> logger) : IMessagePush
+/// <summary>
+/// Écrit la commande <c>notification.send</c> dans l'outbox ; l'envoi à
+/// RabbitMQ se fait ensuite, en tâche de fond (<see cref="OutboxPublisher"/>).
+/// </summary>
+/// <remarks>
+/// Le message est déjà enregistré quand on arrive ici : si l'écriture du push
+/// échoue, le message reste envoyé (il sera lu dans l'application), seule la
+/// notification manque. On ne fait donc pas échouer l'envoi du message pour ça.
+/// </remarks>
+public sealed partial class OutboxMessagePush(
+    CommunicationDbContext db,
+    TimeProvider clock,
+    ILogger<OutboxMessagePush> logger) : IMessagePush
 {
-    public Task PublishAsync(MessagePushEvent pushEvent, CancellationToken cancellationToken)
+    public async Task PublishAsync(MessagePushEvent pushEvent, CancellationToken cancellationToken)
     {
-        // Jamais le texte ni l'aperçu dans les journaux : ce sont des données personnelles.
-        LogPush(logger, pushEvent.ConversationId, pushEvent.RecipientSide);
-        return Task.CompletedTask;
+        var command = PushCommands.ForMessage(pushEvent, clock.GetUtcNow());
+        if (command is null)
+        {
+            return;
+        }
+
+        try
+        {
+            db.Outbox.Add(command);
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            // Jamais le texte ni l'aperçu dans les journaux : ce sont des données personnelles.
+            db.Entry(command).State = Microsoft.EntityFrameworkCore.EntityState.Detached;
+            LogFailed(logger, pushEvent.ConversationId, pushEvent.RecipientSide, error.GetType().Name);
+        }
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Push à envoyer (destinataire non branché) : conversation {ConversationId}, côté {Side}.")]
-    private static partial void LogPush(ILogger logger, Guid conversationId, ConversationSide side);
+    [LoggerMessage(Level = LogLevel.Error, Message = "Push non enregistré : conversation {ConversationId}, côté {Side} ({Error}).")]
+    private static partial void LogFailed(ILogger logger, Guid conversationId, ConversationSide side, string error);
 }

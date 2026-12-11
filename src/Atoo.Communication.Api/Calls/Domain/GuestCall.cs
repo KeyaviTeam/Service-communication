@@ -176,6 +176,42 @@ public sealed class GuestCall
     }
 
     /// <summary>
+    /// Appel arrivé alors que personne n'était de service (ni sur la ligne,
+    /// ni en secours) : rien ne sonne, mais l'appel est gardé comme manqué
+    /// pour que la réception le voie dans « à rappeler » en ouvrant Business.
+    /// </summary>
+    /// <remarks>
+    /// Mêmes vérifications que <c>Start</c> : seule la ligne d'entrée de
+    /// l'hôtel du séjour est acceptée.
+    /// </remarks>
+    public static GuestCall MissedWithNoOneOnDuty(StayContext stay, CallLine line, Guid callerId, DateTimeOffset now)
+    {
+        ArgumentOutOfRangeException.ThrowIfNotEqual(line.EstablishmentId, stay.EstablishmentId, nameof(line));
+        if (!line.IsGuestEntry)
+        {
+            throw new ArgumentException("Un voyageur n'appelle que la ligne d'entrée de l'hôtel.", nameof(line));
+        }
+
+        return new GuestCall
+        {
+            Id = Guid.CreateVersion7(now),
+            EstablishmentId = stay.EstablishmentId,
+            LineId = line.Id,
+            ReservationReference = stay.Reference,
+            CallerId = callerId,
+            CallerName = stay.GuestName,
+            RoomNumber = stay.RoomNumber,
+            // Manqué d'emblée : pas de sonnerie, donc rien d'« en cours »
+            // qui bloquerait un nouvel appel du voyageur.
+            Status = CallStatus.Missed,
+            Stage = RingStage.Primary,
+            CreatedAt = now,
+            RingDeadline = now,
+            EndedAt = now,
+        };
+    }
+
+    /// <summary>
     /// Fait avancer la sonnerie quand le délai de l'étape est écoulé, ou
     /// quand tout le monde a refusé : on ajoute la ligne de secours (une
     /// seule fois), sinon l'appel est manqué.

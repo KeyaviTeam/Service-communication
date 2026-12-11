@@ -11,7 +11,7 @@ public static class MessagingSetup
     {
         services.AddSingleton<IMessageNotifier, SignalRMessageNotifier>();
         // À remplacer quand l'équipe aura décidé qui envoie les push (contrat des messages, §7).
-        services.AddSingleton<IMessagePush, LogOnlyMessagePush>();
+        services.AddScoped<IMessagePush, OutboxMessagePush>();
         services.AddScoped<MessagingService>();
         return services;
     }

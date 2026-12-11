@@ -1,5 +1,6 @@
 using Atoo.Communication.Api.Calls.Domain;
 using Atoo.Communication.Api.Calls.Realtime;
+using Atoo.Communication.Api.Events;
 using Atoo.Communication.Api.Operations;
 using Atoo.Communication.Api.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -26,6 +27,12 @@ public sealed class RingProgression(CommunicationDbContext db, RingTargets targe
         if (result == RingAdvance.None)
         {
             return;
+        }
+
+        if (result == RingAdvance.Missed)
+        {
+            // Le push « appel manqué » est enregistré avec l'appel : les deux, ou aucun.
+            db.Outbox.Add(PushCommands.ForMissedCall(call, now));
         }
 
         // Enregistrer AVANT de prévenir : on n'annonce jamais un état que la

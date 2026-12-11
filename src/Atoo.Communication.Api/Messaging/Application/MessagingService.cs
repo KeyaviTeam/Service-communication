@@ -205,7 +205,8 @@ public sealed class MessagingService(
             var recipient = side == conversation.RequesterSide ? conversation.TeamSide : conversation.RequesterSide;
             await push.PublishAsync(new MessagePushEvent(
                 conversation.Id, message.Id, conversation.Kind, recipient,
-                conversation.GuestId, conversation.EstablishmentId, MessageRules.Preview(message.Text)), cancellationToken);
+                conversation.GuestId, conversation.EstablishmentId, MessageRules.Preview(message.Text),
+                conversation.GuestName, conversation.ReservationReference), cancellationToken);
         }
         return new PostedMessageView(MessageView.For(message, side), created);
     }

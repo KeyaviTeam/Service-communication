@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using Atoo.Communication.Api.Calls.Api;
 using Atoo.Communication.Api.Calls.Domain;
 using Atoo.Communication.Api.Calls.Realtime;
+using Atoo.Communication.Api.Persistence;
+using Microsoft.Extensions.DependencyInjection;
 using Atoo.Communication.Tests.Support;
 
 namespace Atoo.Communication.Tests.Calls.Api;
@@ -136,6 +138,52 @@ public sealed class GuestCallFlowTests : IDisposable
         Assert.Equal("NO_ONE_ON_DUTY", availability.Reason);
         Assert.Equal(HttpStatusCode.Conflict, start.StatusCode);
         Assert.Equal("NO_ONE_ON_DUTY", await start.ProblemCodeAsync());
+    }
+
+    [Fact]
+    public async Task Personne_de_service_l_appel_est_garde_comme_manque_pour_la_reception()
+    {
+        var awa = Guid.NewGuid();
+        await _hotel.CreateLineAsync("Réception", isGuestEntry: true, [awa]);
+        var (_, reference, guest) = await _hotel.GuestAsync(_api.Clock.GetUtcNow());
+
+        var start = await guest.PostAsync($"{Prefix}/client/stays/{reference}/calls", null);
+
+        // Le voyageur reçoit la même réponse qu'avant…
+        Assert.Equal(HttpStatusCode.Conflict, start.StatusCode);
+        Assert.Equal("NO_ONE_ON_DUTY", await start.ProblemCodeAsync());
+        // … et la réception le retrouve dans les appels manqués en ouvrant Business.
+        using var awaClient = _hotel.Staff(awa);
+        var missed = await (await awaClient.GetAsync($"{Prefix}/hotel/calls?status=Missed")).ReadAsync<List<HotelCallView>>();
+        var call = Assert.Single(missed);
+        Assert.Equal(reference, call.ReservationReference);
+        Assert.Null(call.AnsweredAt);
+        Assert.Equal([awa], Assert.Single(_api.Notifier.For(call.Id, CallEvents.Missed)).Employees);
+        // … et la réception reçoit un push « appel manqué » (outbox → service Notification).
+        using (var scope = _api.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<CommunicationDbContext>();
+            var push = Assert.Single(db.Outbox.Where(m => m.CorrelationId == call.Id.ToString()).ToList());
+            Assert.Contains("\"MISSED_CALL\"", push.Payload);
+        }
+        // Rien ne sonne, et rien ne reste « en cours » : le voyageur peut rappeler plus tard.
+        Assert.DoesNotContain(_api.Notifier.All, s => s.Event == CallEvents.Ringing);
+        await _hotel.OnDutyAsync(awa);
+        var again = await guest.PostAsync($"{Prefix}/client/stays/{reference}/calls", null);
+        Assert.Equal(HttpStatusCode.Created, again.StatusCode);
+    }
+
+    [Fact]
+    public async Task L_appel_manque_sans_personne_de_service_reste_invisible_pour_un_autre_hotel()
+    {
+        await _hotel.CreateLineAsync("Réception", isGuestEntry: true, [Guid.NewGuid()]);
+        var (_, reference, guest) = await _hotel.GuestAsync(_api.Clock.GetUtcNow());
+        await guest.PostAsync($"{Prefix}/client/stays/{reference}/calls", null);
+
+        using var stranger = new HotelScenario(_api).Staff(Guid.NewGuid());
+        var list = await (await stranger.GetAsync($"{Prefix}/hotel/calls")).ReadAsync<List<HotelCallView>>();
+
+        Assert.Empty(list);
     }
 
     [Fact]

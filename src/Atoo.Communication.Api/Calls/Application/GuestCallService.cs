@@ -1,6 +1,7 @@
 using Atoo.Communication.Api.Calls.Domain;
 using Atoo.Communication.Api.Calls.Media;
 using Atoo.Communication.Api.Calls.Realtime;
+using Atoo.Communication.Api.Events;
 using Atoo.Communication.Api.Operations;
 using Atoo.Communication.Api.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -50,7 +51,18 @@ public sealed class GuestCallService(
     public async Task<(GuestCall Call, MediaAccess Media)> StartAsync(Guid guestId, string reference, CancellationToken cancellationToken)
     {
         var plan = await PlanAsync(guestId, reference, cancellationToken);
-        var call = plan.Start(guestId);
+        GuestCall call;
+        try
+        {
+            call = plan.Start(guestId);
+        }
+        catch (RuleException rule) when (rule.Code == RuleCode.NoOneOnDuty)
+        {
+            // Personne de service : le voyageur reçoit la même réponse qu'avant,
+            // mais l'appel est gardé comme manqué pour être rappelé.
+            await RecordMissedAsync(plan, guestId, cancellationToken);
+            throw;
+        }
 
         db.GuestCalls.Add(call);
         try
@@ -106,6 +118,26 @@ public sealed class GuestCallService(
             await notifier.EndedAsync(call);
         }
         return call;
+    }
+
+    /// <summary>
+    /// Enregistre l'appel manqué « personne de service » et prévient les
+    /// membres de la ligne connectés (s'il y en a, ils le voient tout de suite).
+    /// </summary>
+    /// <remarks>
+    /// Les limites anti-abus ont déjà été vérifiées dans <c>PlanAsync</c> :
+    /// ces appels comptent dans les tentatives, un voyageur ne peut donc pas
+    /// en créer à volonté.
+    /// </remarks>
+    private async Task RecordMissedAsync(CallPlan plan, Guid guestId, CancellationToken cancellationToken)
+    {
+        var missed = GuestCall.MissedWithNoOneOnDuty(plan.Stay, plan.Line, guestId, plan.Now);
+        db.GuestCalls.Add(missed);
+        // Le push « appel manqué » part avec l'appel (même enregistrement).
+        db.Outbox.Add(PushCommands.ForMissedCall(missed, plan.Now));
+        await db.SaveChangesAsync(cancellationToken);
+        await notifier.MissedAsync(missed, plan.Line.Members.Select(m => m.EmployeeId));
+        metrics.CallMissed();
     }
 
     /// <summary>Tout ce qu'il faut savoir avant de faire sonner, règles vérifiées.</summary>

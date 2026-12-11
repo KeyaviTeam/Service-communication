@@ -2,6 +2,8 @@ using System.Net;
 using Atoo.Communication.Api.Calls.Api;
 using Atoo.Communication.Api.Calls.Domain;
 using Atoo.Communication.Api.Calls.Realtime;
+using Atoo.Communication.Api.Persistence;
+using Microsoft.Extensions.DependencyInjection;
 using Atoo.Communication.Tests.Support;
 
 namespace Atoo.Communication.Tests.Calls.Api;
@@ -83,6 +85,10 @@ public sealed class RingingTimeTests : IDisposable
         Assert.Equal(new[] { awa, chef }.Order(), Assert.Single(_api.Notifier.For(callId, CallEvents.StopRinging)).Employees.Order());
         Assert.Equal([awa], Assert.Single(_api.Notifier.For(callId, CallEvents.Missed)).Employees);
         Assert.Single(_api.Notifier.For(callId, CallEvents.Ended));
+        // Un seul push « appel manqué » pour la réception, enregistré avec l'appel.
+        using var scope = _api.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<CommunicationDbContext>();
+        Assert.Single(db.Outbox.Where(m => m.CorrelationId == callId.ToString()).ToList());
     }
 
     [Fact]

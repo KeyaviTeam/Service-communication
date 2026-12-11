@@ -31,6 +31,9 @@ public static class SharedSetup
             .ValidateOnStart();
         services.AddHostedService<RabbitMqConsumer>();
         services.AddScoped<MessageProcessor>();
+        // Notifications push (outbox → notification.send du service Notification).
+        services.AddHostedService<OutboxPublisher>();
+        services.AddScoped<OutboxDispatcher>();
         services.AddScoped<StaffAccessService>();
         services.AddHttpContextAccessor();
 
