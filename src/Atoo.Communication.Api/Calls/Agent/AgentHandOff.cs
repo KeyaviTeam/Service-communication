@@ -37,6 +37,8 @@ public sealed partial class AgentHandOff(
 
     /// <summary>Lignes de carte gardées au plus : une carte immense ne noie pas le reste de la fiche.</summary>
     private const int MenuMaxLines = 80;
+    private const int RoomsMax = 15;
+    private const int AmenitiesMax = 20;
 
     /// <summary>Le réglage de l'hôtel si l'option est utilisable et activée ; sinon <c>null</c> (chemin d'avant).</summary>
     public async Task<VirtualReceptionist?> ActiveForAsync(Guid hotelId, CancellationToken ct)
@@ -127,11 +129,16 @@ public sealed partial class AgentHandOff(
         if (facts is not null)
         {
             text.AppendLine("# Hôtel");
-            Line(text, "Adresse", Join(facts.Address, facts.City));
+            Line(text, "Adresse", Join(Join(facts.Address, facts.City), facts.Country));
             Line(text, "Arrivée à partir de", facts.CheckInTime);
             Line(text, "Départ avant", facts.CheckOutTime);
+            if (!string.IsNullOrWhiteSpace(facts.NightStartTime) && !string.IsNullOrWhiteSpace(facts.NightEndTime))
+            {
+                Line(text, "Nuitée (une nuit, prix à part)", $"de {facts.NightStartTime.Trim()} à {facts.NightEndTime.Trim()} le lendemain");
+            }
             Line(text, "Téléphone de la réception", facts.ReceptionPhone);
             Line(text, "Présentation", Shorten(facts.Description, 600));
+            Rooms(text, facts.Rooms);
         }
 
         if (menu.Count > 0)
@@ -172,6 +179,39 @@ public sealed partial class AgentHandOff(
         var info = text.ToString().Trim();
         return info.Length <= HotelInfoMaxLength ? info : info[..HotelInfoMaxLength];
     }
+
+    /// <summary>
+    /// Les catégories de chambres : prix, capacité, équipements. Pour répondre
+    /// « qu'y a-t-il dans ma chambre ? » ou « combien coûte une suite ? ».
+    /// Pas de disponibilité : l'agent ne réserve pas.
+    /// </summary>
+    private static void Rooms(StringBuilder text, IReadOnlyList<RoomFacts>? rooms)
+    {
+        if (rooms is not { Count: > 0 })
+        {
+            return;
+        }
+        text.AppendLine().AppendLine("# Chambres (prix indicatifs ; l'agent ne réserve pas)");
+        foreach (var room in rooms.Take(RoomsMax))
+        {
+            text.Append("## ").AppendLine(room.Name.Trim());
+            Line(text, "Nuitée", Price(room.NightlyPrice));
+            Line(text, "Séjour, par jour", Price(room.StayPrice));
+            Line(text, "Semaine", Price(room.WeeklyPrice));
+            Line(text, "Mois", Price(room.MonthlyPrice));
+            Line(text, "Minimum", room.MinNights is > 1 ? $"{room.MinNights} nuits" : null);
+            var people = room.Adults is > 0
+                ? room.Children is > 0 ? $"{room.Adults} adultes et {room.Children} enfants" : $"{room.Adults} adultes"
+                : null;
+            Line(text, "Capacité", people);
+            Line(text, "Surface", room.SurfaceM2 is > 0 ? $"{room.SurfaceM2} m²" : null);
+            Line(text, "Équipements", room.Amenities.Count > 0 ? string.Join(", ", room.Amenities.Take(AmenitiesMax).Select(a => a.Trim())) : null);
+            Line(text, "Présentation", Shorten(room.Description, 200));
+        }
+    }
+
+    private static string? Price(decimal? price) =>
+        price is > 0 ? string.Create(CultureInfo.InvariantCulture, $"{price:0.##} FCFA") : null;
 
     private static void Line(StringBuilder text, string label, string? value)
     {

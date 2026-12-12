@@ -22,7 +22,7 @@ Dans le Builder, elles se déclarent dans Advanced › Custom metadata et s'écr
 | `guestName` | Prénom du client, ou vide |
 | `roomNumber` | Numéro de chambre du client, ou vide avant l'arrivée |
 | `stayDates` | Dates du séjour, par exemple « du 12 au 15 décembre » |
-| `hotelInfo` | Fiche de l'hôtel en texte : horaires, services et prix, règles, accès, wifi |
+| `hotelInfo` | Fiche de l'hôtel en texte : adresse, horaires (dont la nuitée), chambres (prix, capacité, surface, équipements), services et prix, infos libres de l'hôtel (wifi, accès…) |
 
 ## Instructions
 

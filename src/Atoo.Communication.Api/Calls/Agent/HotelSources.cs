@@ -13,7 +13,30 @@ public sealed record HotelFacts(
     string? CheckInTime,
     string? CheckOutTime,
     string? ReceptionPhone,
-    string? Description);
+    string? Description,
+    string? Country = null,
+    string? NightStartTime = null,
+    string? NightEndTime = null,
+    IReadOnlyList<RoomFacts>? Rooms = null);
+
+/// <summary>
+/// Une catégorie de chambres de la fiche publique. Volontairement sans le
+/// nombre de chambres libres : l'agent ne réserve pas et ne doit rien promettre.
+/// </summary>
+/// <param name="NightlyPrice">Nuitée : une nuit, aux horaires de nuit.</param>
+/// <param name="StayPrice">Séjour : prix par jour, aux heures d'arrivée et de départ.</param>
+public sealed record RoomFacts(
+    string Name,
+    string? Description,
+    int? SurfaceM2,
+    int? Adults,
+    int? Children,
+    decimal? NightlyPrice,
+    decimal? StayPrice,
+    decimal? WeeklyPrice,
+    decimal? MonthlyPrice,
+    int? MinNights,
+    IReadOnlyList<string> Amenities);
 
 /// <summary>Une ligne de la carte des services (Services du séjour).</summary>
 public sealed record MenuLine(
@@ -69,7 +92,17 @@ public sealed partial class HttpHotelDirectory(
             var fiche = await httpClients.CreateClient(HttpClientName).GetFromJsonAsync<PublicFiche>(url, ct);
             return fiche is null || string.IsNullOrWhiteSpace(fiche.Name)
                 ? null
-                : new HotelFacts(fiche.Name, fiche.Address, fiche.CityName, fiche.CheckInTime, fiche.CheckOutTime, fiche.ReceptionPhone, fiche.Description);
+                : new HotelFacts(
+                    fiche.Name, fiche.Address, fiche.CityName, fiche.CheckInTime, fiche.CheckOutTime, fiche.ReceptionPhone, fiche.Description,
+                    fiche.CountryName, fiche.NightStartTime, fiche.NightEndTime,
+                    (fiche.RoomCategories ?? [])
+                        .OfType<PublicRoom>()
+                        .Where(r => !string.IsNullOrWhiteSpace(r.Name))
+                        .Select(r => new RoomFacts(
+                            r.Name!, r.Description, r.SurfaceM2, r.CapaciteAdultes, r.CapaciteEnfants,
+                            r.NightlyPrice, r.StayPrice, r.WeeklyPrice, r.MonthlyPrice, r.MinNights,
+                            (r.Amenities ?? []).OfType<string>().Where(a => !string.IsNullOrWhiteSpace(a)).ToList()))
+                        .ToList());
         }
         catch (Exception error) when (error is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
         {
@@ -89,7 +122,24 @@ public sealed partial class HttpHotelDirectory(
         [property: JsonPropertyName("checkInTime")] string? CheckInTime,
         [property: JsonPropertyName("checkOutTime")] string? CheckOutTime,
         [property: JsonPropertyName("receptionPhone")] string? ReceptionPhone,
-        [property: JsonPropertyName("description")] string? Description);
+        [property: JsonPropertyName("description")] string? Description,
+        [property: JsonPropertyName("countryName")] string? CountryName,
+        [property: JsonPropertyName("nightStartTime")] string? NightStartTime,
+        [property: JsonPropertyName("nightEndTime")] string? NightEndTime,
+        [property: JsonPropertyName("roomCategories")] List<PublicRoom?>? RoomCategories);
+
+    private sealed record PublicRoom(
+        [property: JsonPropertyName("name")] string? Name,
+        [property: JsonPropertyName("description")] string? Description,
+        [property: JsonPropertyName("surfaceM2")] int? SurfaceM2,
+        [property: JsonPropertyName("capaciteAdultes")] int? CapaciteAdultes,
+        [property: JsonPropertyName("capaciteEnfants")] int? CapaciteEnfants,
+        [property: JsonPropertyName("nightlyPrice")] decimal? NightlyPrice,
+        [property: JsonPropertyName("stayPrice")] decimal? StayPrice,
+        [property: JsonPropertyName("weeklyPrice")] decimal? WeeklyPrice,
+        [property: JsonPropertyName("monthlyPrice")] decimal? MonthlyPrice,
+        [property: JsonPropertyName("minNights")] int? MinNights,
+        [property: JsonPropertyName("amenities")] List<string?>? Amenities);
 }
 
 /// <summary>
