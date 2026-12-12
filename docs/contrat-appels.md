@@ -171,7 +171,8 @@ donné à chaque appel (voir [receptionniste-virtuel/agent-builder.md](reception
   par l'agent. Effets : l'appel se termine (`AgentFinished`), un message
   pour la réception le met « à rappeler » (`callbackRequested`), les
   demandes (`HOUSEKEEPING`, `ROOM_SERVICE`, `ASSISTANCE`) sont créées dans
-  Services du séjour. Le résumé lu est visible dans `agentSummary` du
+  Services du séjour. `INCIDENT` (panne, dégât) reste dans le résumé :
+  Business le fait signaler à la maintenance par la réception. Le résumé lu est visible dans `agentSummary` du
   journal de l'hôtel.
 - **Côté voyageur** : une fois le résumé reçu (souvent quelques secondes
   après la fin de l'appel), l'appel porte `transmitted` :

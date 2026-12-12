@@ -62,7 +62,14 @@ public sealed partial class AgentSummaryService(
     TimeProvider clock,
     ILogger<AgentSummaryService> logger)
 {
-    private static readonly string[] Categories = ["HOUSEKEEPING", "ROOM_SERVICE", "ASSISTANCE"];
+    /// <summary>
+    /// Liste fermée. <c>INCIDENT</c> (panne, dégât) n'est pas une demande de
+    /// Conciergerie : il est gardé dans le résumé et Business le fait signaler
+    /// à la maintenance par la réception (l'IA ne crée pas de ticket elle-même).
+    /// </summary>
+    private static readonly string[] Categories = ["HOUSEKEEPING", "ROOM_SERVICE", "ASSISTANCE", IncidentCategory];
+
+    internal const string IncidentCategory = "INCIDENT";
 
     private const int MaxItems = 5;
     private const int MaxQuestions = 10;
@@ -131,6 +138,12 @@ public sealed partial class AgentSummaryService(
         var kept = JsonSerializer.Deserialize<AgentSummary>(call.AgentSummaryJson!)!;
         for (var index = 0; index < kept.Requests.Count; index++)
         {
+            // Un incident reste dans le résumé, pour la réception : pas de demande de Conciergerie.
+            // (Le rang garde sa place : les identifiants des autres demandes ne changent pas.)
+            if (kept.Requests[index].Category == IncidentCategory)
+            {
+                continue;
+            }
             var created = await stayServices.SubmitRequestAsync(
                 call.ReservationReference, call.CallerId, RequestId(call.Id, index), kept.Requests[index], ct);
             if (!created)

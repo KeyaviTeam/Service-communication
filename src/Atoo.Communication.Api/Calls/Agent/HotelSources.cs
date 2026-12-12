@@ -26,7 +26,7 @@ public sealed record MenuLine(
     string? AvailableTo);
 
 /// <summary>Une demande prise par l'agent, à créer dans Services du séjour.</summary>
-/// <param name="Category">HOUSEKEEPING, ROOM_SERVICE ou ASSISTANCE.</param>
+/// <param name="Category">HOUSEKEEPING, ROOM_SERVICE, ASSISTANCE ou INCIDENT (ce dernier n'est jamais envoyé à Services du séjour).</param>
 public sealed record AgentRequest(string Category, string Details);
 
 /// <summary>Fiche publique de l'hôtel. Interface pour une doublure dans les tests.</summary>

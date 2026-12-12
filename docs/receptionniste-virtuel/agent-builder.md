@@ -88,17 +88,26 @@ Choisi le 2026-12-12 pour les tests : la voix change de langue toute seule et le
 
 ## Fin d'appel : résumé (Summary instructions)
 
-L'adresse de réception (summary endpoint) reste vide tant que Communication ne l'expose pas.
+Adresse : `https://api-dev.keyavici.dev/api/v1/communication/agent/summary`, en-tête `X-Atoo-Agent-Key`.
+
+Business affiche chaque élément sur une fiche courte : les textes doivent tenir en quelques mots.
 
 ```
 Résume l'appel en JSON, sans texte autour :
 {
   "language": "code de la langue du client, par exemple fr ou en",
-  "requests": [{ "category": "HOUSEKEEPING | ROOM_SERVICE | ASSISTANCE", "details": "la demande, en une phrase, en français" }],
-  "messages": [{ "subject": "objet, en français", "callback": true }],
-  "questions": ["chaque question posée et si elle a reçu une réponse, en français"]
+  "requests": [{ "category": "HOUSEKEEPING | ROOM_SERVICE | ASSISTANCE | INCIDENT", "details": "..." }],
+  "messages": [{ "subject": "...", "callback": true }],
+  "questions": ["..."]
 }
-N'inclus que ce que le client a confirmé. Listes vides si rien.
+Règles :
+- Tout en français, quelle que soit la langue de l'appel.
+- details, subject : 8 mots au plus, sans phrase autour. Exemples : "2 couvertures en plus", "Fuite dans la douche", "Prolonger d'une nuit".
+- HOUSEKEEPING : ménage, linge, serviettes. ROOM_SERVICE : repas, boissons. ASSISTANCE : taxi, réveil, renseignement à faire.
+- INCIDENT : quelque chose est en panne ou abîmé dans la chambre (fuite, clim, électricité, porte). Jamais dans requests sous une autre catégorie.
+- messages : seulement ce que le client veut dire à la réception et qui n'est PAS déjà une demande ou un incident. Ne répète jamais une demande dans un message.
+- questions : la question seule, en 6 mots au plus, par exemple "Heure du petit-déjeuner".
+- N'inclus que ce que le client a confirmé. Listes vides si rien.
 ```
 
 ## Données de test pour l'aperçu (onglet Advanced, mock metadata)

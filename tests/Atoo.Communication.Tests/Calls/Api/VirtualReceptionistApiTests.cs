@@ -364,6 +364,28 @@ public sealed class VirtualReceptionistApiTests : IDisposable
     }
 
     [Fact]
+    public async Task Un_incident_reste_dans_le_resume_sans_devenir_une_demande_de_conciergerie()
+    {
+        var started = await AgentCallAsync();
+        const string text = """
+            {"language":"fr","requests":[{"category":"incident","details":"Fuite dans la douche"},{"category":"HOUSEKEEPING","details":"2 couvertures en plus"}],
+             "messages":[],"questions":[]}
+            """;
+
+        var response = await SendSummaryAsync(Summary(started.Call.Id, "AJ_1", text));
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        var view = await HotelViewAsync(started.Call.Id);
+        // Gardé pour Business, qui le fait signaler à la maintenance.
+        Assert.Contains(view.AgentSummary!.Requests, r => r.Category == "INCIDENT" && r.Details == "Fuite dans la douche");
+        // Seule la vraie demande part en Conciergerie.
+        var request = Assert.Single(_api.Agent.Requests);
+        Assert.Equal("HOUSEKEEPING", request.Request.Category);
+        // Pas de message : l'appel n'est pas « à rappeler » pour autant.
+        Assert.False(view.CallbackRequested);
+    }
+
+    [Fact]
     public async Task Le_voyageur_relit_ce_qui_a_ete_transmis_sans_categorie_ni_texte_illisible()
     {
         await _hotel.CreateLineAsync("Réception", isGuestEntry: true, []);
