@@ -75,11 +75,12 @@ Akwaba ! Réception virtuelle de {{metadata.hotelName}}. Je vous écoute. Hello,
 |---|---|
 | Pipeline mode | Realtime model |
 | Model | OpenAI GPT-Live 1 |
-| Voice | Marin, multilingual (automatic) |
+| Voice | Cedar, multilingual (automatic) |
 | Noise cancellation | Quail VF S |
 | Background audio | None |
 
 Choisi le 2026-12-12 pour les tests : la voix change de langue toute seule et les réponses sont rapides.
+Voix Marin remplacée par Cedar le 2026-12-12 (Marin jugée trop générique au premier test).
 À comparer en coût (Usage) avec le mode STT-LLM-TTS avant d'ouvrir l'option aux hôtels.
 
 ## Collecte de données
