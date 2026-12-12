@@ -25,6 +25,7 @@ public sealed class ProblemCodeTests
         { RuleCode.CallbackNotAvailable, "CALLBACK_NOT_AVAILABLE", 409 },
         { RuleCode.CallbackAlreadyClaimed, "CALLBACK_ALREADY_CLAIMED", 409 },
         { RuleCode.InvalidLineSettings, "INVALID_LINE_SETTINGS", 400 },
+        { RuleCode.InvalidReceptionistSettings, "INVALID_RECEPTIONIST_SETTINGS", 400 },
         { RuleCode.InvalidRequest, "INVALID_REQUEST", 400 },
         { RuleCode.StayNotFound, "STAY_NOT_FOUND", 404 },
         { RuleCode.CallNotFound, "CALL_NOT_FOUND", 404 },

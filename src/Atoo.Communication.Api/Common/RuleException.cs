@@ -23,6 +23,9 @@ public enum RuleCode
     CallbackAlreadyClaimed,
     InvalidLineSettings,
 
+    /// <summary>Réglage du réceptionniste virtuel incohérent (plage incomplète, mode inconnu, fiche trop longue).</summary>
+    InvalidReceptionistSettings,
+
     /// <summary>Requête mal formée (référence invalide, champ manquant…).</summary>
     InvalidRequest,
 

@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Atoo.Communication.Api.Calls.Agent;
 using Atoo.Communication.Api.Calls.Application;
 using Atoo.Communication.Api.Calls.Domain;
 using Atoo.Communication.Api.Calls.Realtime;
@@ -34,6 +35,9 @@ public sealed class CallsApi(PostgresFixture database, IReadOnlyDictionary<strin
     public RecordingNotifier Notifier { get; } = new();
     public RecordingMessages Messages { get; } = new();
 
+    /// <summary>LiveKit, Hébergement et Services du séjour vus par le réceptionniste virtuel.</summary>
+    public FakeAgent Agent { get; } = new();
+
     protected override string ConnectionString => database.ConnectionString;
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -51,6 +55,12 @@ public sealed class CallsApi(PostgresFixture database, IReadOnlyDictionary<strin
             services.AddSingleton<IMessageNotifier>(Messages);
             services.RemoveAll<IMessagePush>();
             services.AddSingleton<IMessagePush>(Messages);
+            services.RemoveAll<IAgentDispatcher>();
+            services.AddSingleton<IAgentDispatcher>(Agent);
+            services.RemoveAll<IHotelDirectory>();
+            services.AddSingleton<IHotelDirectory>(Agent);
+            services.RemoveAll<IStayServicesClient>();
+            services.AddSingleton<IStayServicesClient>(Agent);
             services.RemoveAll<TimeProvider>();
             services.AddSingleton<TimeProvider>(Clock);
         });

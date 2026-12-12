@@ -1,3 +1,4 @@
+using Atoo.Communication.Api.Calls.Agent;
 using Atoo.Communication.Api.Calls.Domain;
 using Atoo.Communication.Api.Calls.Media;
 
@@ -10,6 +11,10 @@ namespace Atoo.Communication.Api.Calls.Api;
 /// <summary>
 /// Un appel vu par le voyageur. Aucun identifiant d'employé : le voyageur
 /// parle à « la réception », pas à une personne qu'on pourrait cibler.
+/// <c>VirtualReceptionist</c> : c'est le réceptionniste virtuel qui répond
+/// (l'état reste <c>Answered</c>, connu des applis déjà installées).
+/// <c>Transmitted</c> : ce que le réceptionniste virtuel a transmis à l'hôtel,
+/// une fois son résumé reçu (quelques secondes après la fin) ; sinon null.
 /// </summary>
 public sealed record GuestCallView(
     Guid Id,
@@ -19,11 +24,40 @@ public sealed record GuestCallView(
     DateTimeOffset RingDeadline,
     DateTimeOffset? AnsweredAt,
     DateTimeOffset? EndedAt,
-    CallEndReason? EndReason)
+    CallEndReason? EndReason,
+    bool VirtualReceptionist,
+    GuestAgentNotes? Transmitted)
 {
     public static GuestCallView From(GuestCall call) => new(
         call.Id, call.Status, call.ReservationReference, call.CreatedAt,
-        call.RingDeadline, call.AnsweredAt, call.EndedAt, call.EndReason);
+        call.RingDeadline, call.AnsweredAt, call.EndedAt, call.EndReason, call.AnsweredByAgent,
+        GuestAgentNotes.From(call));
+}
+
+/// <summary>
+/// Le résumé de l'agent tel que le voyageur le relit : ses propres demandes,
+/// messages et questions, en texte. Ni catégorie interne, ni texte illisible
+/// (celui-là n'est que pour l'équipe, qui le relit et rappelle).
+/// </summary>
+public sealed record GuestAgentNotes(
+    IReadOnlyList<string> Requests,
+    IReadOnlyList<string> Messages,
+    IReadOnlyList<string> Questions)
+{
+    public static GuestAgentNotes? From(GuestCall call)
+    {
+        if (!call.AnsweredByAgent || call.AgentSummaryJson is null)
+        {
+            return null;
+        }
+        var summary = System.Text.Json.JsonSerializer.Deserialize<AgentSummary>(call.AgentSummaryJson);
+        return summary is null
+            ? null
+            : new GuestAgentNotes(
+                [.. summary.Requests.Select(r => r.Details)],
+                [.. summary.Messages.Select(m => m.Subject)],
+                summary.Questions);
+    }
 }
 
 /// <summary>Réponse au lancement d'un appel : l'appel et l'accès à la voix.</summary>
@@ -53,13 +87,18 @@ public sealed record HotelCallView(
     Guid? CallbackClaimedBy,
     DateTimeOffset? CallbackClaimedAt,
     DateTimeOffset? CallbackDoneAt,
-    IReadOnlyList<RingView> Rings)
+    IReadOnlyList<RingView> Rings,
+    bool AnsweredByAgent,
+    bool CallbackRequested,
+    AgentSummary? AgentSummary)
 {
     public static HotelCallView From(GuestCall call) => new(
         call.Id, call.Status, call.Stage, call.LineId, call.ReservationReference, call.CallerName, call.RoomNumber,
         call.CreatedAt, call.RingDeadline, call.AnsweredAt, call.AnsweredBy, call.EndedAt, call.EndReason,
         call.CallbackClaimedBy, call.CallbackClaimedAt, call.CallbackDoneAt,
-        [.. call.Rings.Select(r => new RingView(r.EmployeeId, r.Stage, r.RungAt, r.DeclinedAt))]);
+        [.. call.Rings.Select(r => new RingView(r.EmployeeId, r.Stage, r.RungAt, r.DeclinedAt))],
+        call.AnsweredByAgent, call.CallbackRequested,
+        call.AgentSummaryJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<AgentSummary>(call.AgentSummaryJson));
 }
 
 /// <summary>Réponse au décroché : l'appel et l'accès à la voix.</summary>
@@ -97,3 +136,26 @@ public sealed record DutyView(Guid Id, Guid DeviceId, DateTimeOffset StartedAt, 
 {
     public static DutyView From(DutySession duty) => new(duty.Id, duty.DeviceId, duty.StartedAt, duty.LastSeenAt, duty.EndsAt);
 }
+
+/// <summary>
+/// Réglage du réceptionniste virtuel tel que Business l'affiche. Les heures
+/// sont au format « HH:mm », heure locale de l'hôtel.
+/// </summary>
+public sealed record ReceptionistView(
+    bool Enabled,
+    ReceptionistMode Mode,
+    string? TeamOffFrom,
+    string? TeamOffUntil,
+    string Notes,
+    int NotesMaxLength,
+    DateTimeOffset UpdatedAt)
+{
+    public static ReceptionistView From(VirtualReceptionist receptionist) => new(
+        receptionist.Enabled, receptionist.Mode,
+        receptionist.TeamOffFrom?.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture),
+        receptionist.TeamOffUntil?.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture),
+        receptionist.Notes, VirtualReceptionist.NotesMaxLength, receptionist.UpdatedAt);
+}
+
+/// <summary>Réglage envoyé par Business. Heures « HH:mm » ; les deux, ou aucune.</summary>
+public sealed record ReceptionistRequest(bool Enabled, ReceptionistMode? Mode, string? TeamOffFrom, string? TeamOffUntil, string? Notes);

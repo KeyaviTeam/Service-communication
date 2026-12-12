@@ -116,6 +116,8 @@ internal sealed class GuestCallConfiguration : IEntityTypeConfiguration<GuestCal
         call.Property(c => c.ReservationReference).HasMaxLength(64);
         call.Property(c => c.CallerName).HasMaxLength(200);
         call.Property(c => c.RoomNumber).HasMaxLength(20);
+        call.Property(c => c.AgentJobId).HasMaxLength(100);
+        call.Property(c => c.AgentSummaryJson).HasMaxLength(GuestCall.AgentSummaryMaxLength);
         call.Ignore(c => c.IsOngoing);
         call.Ignore(c => c.EveryoneDeclined);
 
@@ -151,6 +153,18 @@ internal sealed class GuestCallConfiguration : IEntityTypeConfiguration<GuestCal
             .WithOne()
             .HasForeignKey(r => r.CallId)
             .OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+internal sealed class VirtualReceptionistConfiguration : IEntityTypeConfiguration<VirtualReceptionist>
+{
+    public void Configure(EntityTypeBuilder<VirtualReceptionist> receptionist)
+    {
+        // Une ligne par hôtel, créée au premier enregistrement depuis Business.
+        receptionist.ToTable("virtual_receptionist");
+        receptionist.HasKey(r => r.EstablishmentId);
+        receptionist.Property(r => r.Notes).HasMaxLength(VirtualReceptionist.NotesMaxLength);
+        receptionist.Property(r => r.Version).IsRowVersion();
     }
 }
 

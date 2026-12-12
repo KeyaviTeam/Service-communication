@@ -219,6 +219,20 @@ namespace Atoo.Communication.Api.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<string>("AgentJobId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("agent_job_id");
+
+                    b.Property<DateTimeOffset?>("AgentSummaryAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("agent_summary_at");
+
+                    b.Property<string>("AgentSummaryJson")
+                        .HasMaxLength(8000)
+                        .HasColumnType("character varying(8000)")
+                        .HasColumnName("agent_summary_json");
+
                     b.Property<DateTimeOffset?>("AnsweredAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("answered_at");
@@ -226,6 +240,10 @@ namespace Atoo.Communication.Api.Persistence.Migrations
                     b.Property<Guid?>("AnsweredBy")
                         .HasColumnType("uuid")
                         .HasColumnName("answered_by");
+
+                    b.Property<bool>("AnsweredByAgent")
+                        .HasColumnType("boolean")
+                        .HasColumnName("answered_by_agent");
 
                     b.Property<DateTimeOffset?>("CallbackClaimedAt")
                         .HasColumnType("timestamp with time zone")
@@ -238,6 +256,10 @@ namespace Atoo.Communication.Api.Persistence.Migrations
                     b.Property<DateTimeOffset?>("CallbackDoneAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("callback_done_at");
+
+                    b.Property<bool>("CallbackRequested")
+                        .HasColumnType("boolean")
+                        .HasColumnName("callback_requested");
 
                     b.Property<Guid>("CallerId")
                         .HasColumnType("uuid")
@@ -348,6 +370,57 @@ namespace Atoo.Communication.Api.Persistence.Migrations
                         .HasDatabaseName("ix_line_member_employee_id");
 
                     b.ToTable("line_member", (string)null);
+                });
+
+            modelBuilder.Entity("Atoo.Communication.Api.Calls.Domain.VirtualReceptionist", b =>
+                {
+                    b.Property<Guid>("EstablishmentId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("establishment_id");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("enabled");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("mode");
+
+                    b.Property<string>("Notes")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("notes");
+
+                    b.Property<TimeOnly?>("TeamOffFrom")
+                        .HasColumnType("time without time zone")
+                        .HasColumnName("team_off_from");
+
+                    b.Property<TimeOnly?>("TeamOffUntil")
+                        .HasColumnType("time without time zone")
+                        .HasColumnName("team_off_until");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("EstablishmentId")
+                        .HasName("pk_virtual_receptionist");
+
+                    b.ToTable("virtual_receptionist", (string)null);
                 });
 
             modelBuilder.Entity("Atoo.Communication.Api.Messaging.Domain.Conversation", b =>

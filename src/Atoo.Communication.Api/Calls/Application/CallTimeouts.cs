@@ -1,3 +1,4 @@
+using Atoo.Communication.Api.Calls.Agent;
 using Atoo.Communication.Api.Calls.Domain;
 using Atoo.Communication.Api.Calls.Realtime;
 using Atoo.Communication.Api.Persistence;
@@ -7,7 +8,8 @@ namespace Atoo.Communication.Api.Calls.Application;
 
 /// <summary>
 /// Ce qui doit arriver sans que personne n'agisse : la sonnerie qui expire
-/// (bascule ou appel manqué), la conversation qui dépasse 30 minutes.
+/// (bascule, réceptionniste virtuel ou appel manqué), la conversation qui
+/// dépasse 30 minutes (10 avec le réceptionniste virtuel).
 /// </summary>
 /// <remarks>
 /// Sûr même avec plusieurs instances du service en parallèle : si deux
@@ -19,6 +21,7 @@ public sealed partial class CallTimeouts(
     CommunicationDbContext db,
     RingProgression progression,
     ICallNotifier notifier,
+    AgentHandOff agent,
     TimeProvider clock,
     ILogger<CallTimeouts> logger)
 {
@@ -45,8 +48,10 @@ public sealed partial class CallTimeouts(
         }
 
         var tooLongSince = now - GuestCall.MaxDuration;
+        var agentTooLongSince = now - GuestCall.AgentMaxDuration;
         var tooLong = await db.GuestCalls
-            .Where(c => c.Status == CallStatus.Answered && c.AnsweredAt <= tooLongSince)
+            .Where(c => c.Status == CallStatus.Answered
+                && (c.AnsweredAt <= tooLongSince || (c.AnsweredByAgent && c.AnsweredAt <= agentTooLongSince)))
             .OrderBy(c => c.AnsweredAt)
             .Select(c => c.Id)
             .Take(BatchSize)
@@ -61,6 +66,10 @@ public sealed partial class CallTimeouts(
                 }
                 await db.SaveChangesAsync(cancellationToken);
                 await notifier.EndedAsync(call);
+                if (call.AnsweredByAgent)
+                {
+                    await agent.CloseRoomAsync(call);
+                }
                 return true;
             }, cancellationToken);
         }

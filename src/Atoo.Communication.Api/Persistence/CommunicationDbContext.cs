@@ -19,6 +19,7 @@ public sealed class CommunicationDbContext(DbContextOptions<CommunicationDbConte
     public DbSet<CallDevice> CallDevices => Set<CallDevice>();
     public DbSet<DutySession> DutySessions => Set<DutySession>();
     public DbSet<GuestCall> GuestCalls => Set<GuestCall>();
+    public DbSet<VirtualReceptionist> VirtualReceptionists => Set<VirtualReceptionist>();
     public DbSet<Conversation> Conversations => Set<Conversation>();
     public DbSet<Message> Messages => Set<Message>();
     public DbSet<StaffAccess> StaffAccess => Set<StaffAccess>();
@@ -40,6 +41,7 @@ public sealed class CommunicationDbContext(DbContextOptions<CommunicationDbConte
         configurationBuilder.Properties<CallStatus>().HaveConversion<string>().HaveMaxLength(20);
         configurationBuilder.Properties<RingStage>().HaveConversion<string>().HaveMaxLength(20);
         configurationBuilder.Properties<CallEndReason>().HaveConversion<string>().HaveMaxLength(30);
+        configurationBuilder.Properties<ReceptionistMode>().HaveConversion<string>().HaveMaxLength(20);
         configurationBuilder.Properties<DutyEndReason>().HaveConversion<string>().HaveMaxLength(20);
         configurationBuilder.Properties<ConversationKind>().HaveConversion<string>().HaveMaxLength(20);
         configurationBuilder.Properties<ConversationSide>().HaveConversion<string>().HaveMaxLength(10);

@@ -1,3 +1,4 @@
+using Atoo.Communication.Api.Calls.Agent;
 using Atoo.Communication.Api.Calls.Domain;
 using Atoo.Communication.Api.Calls.Realtime;
 using Atoo.Communication.Api.Events;
@@ -9,10 +10,16 @@ namespace Atoo.Communication.Api.Calls.Application;
 
 /// <summary>
 /// Fait avancer la sonnerie d'un appel (bascule vers la ligne de secours, ou
-/// appel manqué) et prévient les bons postes. Utilisé par le minuteur
+/// réceptionniste virtuel, ou appel manqué) et prévient les bons postes. Utilisé par le minuteur
 /// (délai écoulé) et par le refus (tout le monde a refusé).
 /// </summary>
-public sealed class RingProgression(CommunicationDbContext db, RingTargets targets, ICallNotifier notifier, CommunicationMetrics metrics)
+public sealed class RingProgression(
+    CommunicationDbContext db,
+    RingTargets targets,
+    ICallNotifier notifier,
+    AgentHandOff agent,
+    IStayDirectory stays,
+    CommunicationMetrics metrics)
 {
     /// <param name="call">Appel suivi par le contexte, sonneries chargées.</param>
     public async Task AdvanceAsync(GuestCall call, DateTimeOffset now, CancellationToken cancellationToken)
@@ -23,10 +30,29 @@ public sealed class RingProgression(CommunicationDbContext db, RingTargets targe
         var backupTargets = await targets.OnDutyAsync(backup, now, cancellationToken);
         var stillRinging = call.Rings.Where(r => r.DeclinedAt is null).Select(r => r.EmployeeId).ToList();
 
-        var result = call.AdvanceRinging(backupTargets, backup?.RingTimeout ?? CallLine.DefaultRingTimeout, now);
+        // Le domaine décide s'il est temps de passer la main à l'agent (après le secours).
+        var receptionist = await agent.ActiveForAsync(call.EstablishmentId, cancellationToken);
+
+        var result = call.AdvanceRinging(backupTargets, backup?.RingTimeout ?? CallLine.DefaultRingTimeout, now, agentTakesOver: receptionist is not null);
         if (result == RingAdvance.None)
         {
             return;
+        }
+
+        if (result == RingAdvance.HandedToAgent)
+        {
+            var stay = await stays.FindForGuestAsync(call.CallerId, call.ReservationReference, cancellationToken);
+            var sent = stay is not null && await agent.TrySendAsync(call, stay, receptionist!.Notes, cancellationToken);
+            if (sent)
+            {
+                await SaveOrCloseRoomAsync(call, cancellationToken);
+                await notifier.StopRingingAsync(call, stillRinging);
+                await notifier.AnsweredAsync(call);
+                return;
+            }
+            // Agent injoignable (ou séjour disparu) : appel manqué, comme avant l'option.
+            call.AgentUnavailable(now);
+            result = RingAdvance.Missed;
         }
 
         if (result == RingAdvance.Missed)
@@ -50,5 +76,23 @@ public sealed class RingProgression(CommunicationDbContext db, RingTargets targe
         await notifier.EndedAsync(call);
         await notifier.MissedAsync(call, line.Members.Select(m => m.EmployeeId));
         metrics.CallMissed();
+    }
+
+    /// <summary>
+    /// Enregistre l'appel pris par l'agent. Si un employé a décroché entre-temps
+    /// (la base refuse), la salle de l'agent est fermée et l'erreur remonte :
+    /// le minuteur relira l'appel, déjà décroché.
+    /// </summary>
+    private async Task SaveOrCloseRoomAsync(GuestCall call, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            await agent.CloseRoomAsync(call);
+            throw;
+        }
     }
 }

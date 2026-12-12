@@ -34,6 +34,9 @@ public enum CallEndReason
 
     /// <summary>Durée maximale atteinte : protège contre un appel resté ouvert par erreur.</summary>
     MaxDurationReached,
+
+    /// <summary>Le réceptionniste virtuel a terminé l'appel (son résumé est arrivé avant le raccroché du voyageur).</summary>
+    AgentFinished,
 }
 
 /// <summary>Ce qu'a produit <see cref="GuestCall.AdvanceRinging"/>, pour prévenir les bons postes.</summary>
@@ -47,6 +50,9 @@ public enum RingAdvance
 
     /// <summary>Plus personne à faire sonner : l'appel est manqué.</summary>
     Missed,
+
+    /// <summary>Plus personne à faire sonner : le réceptionniste virtuel prend l'appel.</summary>
+    HandedToAgent,
 }
 
 /// <summary>
@@ -62,6 +68,15 @@ public enum RingAdvance
 public sealed class GuestCall
 {
     public static readonly TimeSpan MaxDuration = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// Durée maximale d'un appel avec le réceptionniste virtuel : chaque minute
+    /// est facturée par LiveKit, et un appel utile tient en quelques minutes.
+    /// </summary>
+    public static readonly TimeSpan AgentMaxDuration = TimeSpan.FromMinutes(10);
+
+    /// <summary>Taille maximale du résumé gardé (JSON) : borne ce qu'un tiers peut faire écrire en base.</summary>
+    public const int AgentSummaryMaxLength = 8000;
 
     private readonly List<CallRing> _rings = [];
 
@@ -93,6 +108,25 @@ public sealed class GuestCall
     public Guid? AnsweredBy { get; private set; }
     public DateTimeOffset? EndedAt { get; private set; }
     public CallEndReason? EndReason { get; private set; }
+
+    /// <summary>
+    /// Décroché par le réceptionniste virtuel et non par un employé. L'état
+    /// reste <see cref="CallStatus.Answered"/> : les applis déjà installées
+    /// connaissent cet état et affichent l'écran « en ligne » ; un état
+    /// nouveau leur donnerait un écran vide.
+    /// </summary>
+    public bool AnsweredByAgent { get; private set; }
+
+    /// <summary>Identifiant de la session de l'agent chez LiveKit : un résumé renvoyé deux fois n'est appliqué qu'une fois.</summary>
+    public string? AgentJobId { get; private set; }
+
+    /// <summary>Résumé de fin d'appel de l'agent (JSON normalisé : langue, demandes, messages, questions).</summary>
+    public string? AgentSummaryJson { get; private set; }
+
+    public DateTimeOffset? AgentSummaryAt { get; private set; }
+
+    /// <summary>L'agent a pris un message pour la réception : l'appel apparaît dans « à rappeler ».</summary>
+    public bool CallbackRequested { get; private set; }
 
     public Guid? CallbackClaimedBy { get; private set; }
     public DateTimeOffset? CallbackClaimedAt { get; private set; }
@@ -212,13 +246,45 @@ public sealed class GuestCall
     }
 
     /// <summary>
+    /// Appel pris tout de suite par le réceptionniste virtuel : personne ne
+    /// sonne (mode « à la place de l'équipe », ou personne de service).
+    /// </summary>
+    /// <remarks>Mêmes vérifications que <c>Start</c>.</remarks>
+    public static GuestCall StartWithAgent(StayContext stay, CallLine line, Guid callerId, DateTimeOffset now)
+    {
+        ArgumentOutOfRangeException.ThrowIfNotEqual(line.EstablishmentId, stay.EstablishmentId, nameof(line));
+        if (!line.IsGuestEntry)
+        {
+            throw new ArgumentException("Un voyageur n'appelle que la ligne d'entrée de l'hôtel.", nameof(line));
+        }
+
+        return new GuestCall
+        {
+            Id = Guid.CreateVersion7(now),
+            EstablishmentId = stay.EstablishmentId,
+            LineId = line.Id,
+            ReservationReference = stay.Reference,
+            CallerId = callerId,
+            CallerName = stay.GuestName,
+            RoomNumber = stay.RoomNumber,
+            Status = CallStatus.Answered,
+            Stage = RingStage.Primary,
+            CreatedAt = now,
+            RingDeadline = now,
+            AnsweredAt = now,
+            AnsweredByAgent = true,
+        };
+    }
+
+    /// <summary>
     /// Fait avancer la sonnerie quand le délai de l'étape est écoulé, ou
     /// quand tout le monde a refusé : on ajoute la ligne de secours (une
     /// seule fois), sinon l'appel est manqué.
     /// </summary>
     /// <param name="backupTargets">Employés de service sur la ligne de secours (vide s'il n'y en a pas).</param>
     /// <param name="backupTimeout">Délai de sonnerie de la ligne de secours.</param>
-    public RingAdvance AdvanceRinging(IReadOnlyCollection<Guid> backupTargets, TimeSpan backupTimeout, DateTimeOffset now)
+    /// <param name="agentTakesOver">Le réceptionniste virtuel de l'hôtel prend les appels sans réponse.</param>
+    public RingAdvance AdvanceRinging(IReadOnlyCollection<Guid> backupTargets, TimeSpan backupTimeout, DateTimeOffset now, bool agentTakesOver = false)
     {
         // Décroché ou annulé entre-temps : rien à faire. Le minuteur peut
         // arriver une fraction de seconde après un décroché, c'est normal.
@@ -241,9 +307,73 @@ public sealed class GuestCall
             return RingAdvance.Escalated;
         }
 
+        if (agentTakesOver)
+        {
+            // Les postes cessent de sonner : l'agent décroche à leur place.
+            Status = CallStatus.Answered;
+            AnsweredAt = now;
+            AnsweredByAgent = true;
+            return RingAdvance.HandedToAgent;
+        }
+
         Status = CallStatus.Missed;
         EndedAt = now;
         return RingAdvance.Missed;
+    }
+
+    /// <summary>
+    /// L'agent n'a pas pu rejoindre l'appel (LiveKit injoignable, agent non
+    /// déployé) : l'appel redevient un appel manqué, à rappeler, comme avant
+    /// l'option. Sans effet si l'agent n'avait pas l'appel.
+    /// </summary>
+    /// <returns>Vrai si l'appel vient de passer en manqué.</returns>
+    public bool AgentUnavailable(DateTimeOffset now)
+    {
+        if (!AnsweredByAgent || Status != CallStatus.Answered)
+        {
+            return false;
+        }
+        AnsweredByAgent = false;
+        AnsweredAt = null;
+        Status = CallStatus.Missed;
+        EndedAt = now;
+        return true;
+    }
+
+    /// <summary>
+    /// Résumé de fin d'appel envoyé par l'agent. Termine l'appel s'il était
+    /// encore en cours ; un message pour la réception le met dans « à rappeler ».
+    /// </summary>
+    /// <param name="jobId">Session de l'agent : le même résumé reçu deux fois n'est appliqué qu'une fois.</param>
+    /// <param name="summaryJson">Résumé déjà vérifié et normalisé par la couche service.</param>
+    /// <returns>Vrai si le résumé vient d'être appliqué (faux s'il l'était déjà).</returns>
+    public bool RecordAgentSummary(string jobId, string summaryJson, bool callbackRequested, DateTimeOffset now)
+    {
+        if (!AnsweredByAgent)
+        {
+            throw new RuleException(RuleCode.CallNotFound, "Appel introuvable.");
+        }
+        ArgumentException.ThrowIfNullOrWhiteSpace(jobId);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(summaryJson.Length, AgentSummaryMaxLength, nameof(summaryJson));
+
+        if (AgentSummaryAt is not null)
+        {
+            // Renvoi du même résumé : rien à faire. Un autre résumé pour le
+            // même appel est refusé, il ne remplace pas le premier.
+            return AgentJobId == jobId
+                ? false
+                : throw new RuleException(RuleCode.CallNotFound, "Appel introuvable.");
+        }
+
+        if (Status == CallStatus.Answered)
+        {
+            Finish(CallEndReason.AgentFinished, now);
+        }
+        AgentJobId = jobId;
+        AgentSummaryJson = summaryJson;
+        AgentSummaryAt = now;
+        CallbackRequested = callbackRequested;
+        return true;
     }
 
     /// <summary>Un employé décroche. Le premier gagne.</summary>
@@ -322,6 +452,10 @@ public sealed class GuestCall
         {
             throw new RuleException(RuleCode.CallNotAnswered, "Personne n'a encore décroché : refusez l'appel pour faire taire votre poste.");
         }
+        if (AnsweredByAgent)
+        {
+            throw new RuleException(RuleCode.NotCallParticipant, "Le réceptionniste virtuel est en ligne sur cet appel.");
+        }
         if (AnsweredBy != employeeId)
         {
             throw new RuleException(RuleCode.NotCallParticipant, "Un collègue est en ligne sur cet appel.");
@@ -333,7 +467,8 @@ public sealed class GuestCall
     /// <returns>Vrai si l'appel vient d'être coupé.</returns>
     public bool EndIfTooLong(DateTimeOffset now)
     {
-        if (Status != CallStatus.Answered || now - AnsweredAt < MaxDuration)
+        var limit = AnsweredByAgent ? AgentMaxDuration : MaxDuration;
+        if (Status != CallStatus.Answered || now - AnsweredAt < limit)
         {
             return false;
         }
@@ -366,7 +501,10 @@ public sealed class GuestCall
 
     private void EnsureCallbackOpen()
     {
-        if (Status != CallStatus.Missed || CallbackDoneAt is not null)
+        // À rappeler : un appel manqué, ou un appel du réceptionniste virtuel
+        // où le voyageur a laissé un message pour la réception.
+        var needsCallback = Status == CallStatus.Missed || (AnsweredByAgent && CallbackRequested);
+        if (!needsCallback || CallbackDoneAt is not null)
         {
             throw new RuleException(RuleCode.CallbackNotAvailable, "Il n'y a pas de rappel à faire pour cet appel.");
         }

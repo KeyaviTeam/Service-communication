@@ -120,6 +120,8 @@ droits reçus d'Hébergement (`staff.access.updated`). Sinon `403` avec
 | `GET` | `/hotel/devices` | Postes autorisés (jamais leur secret). | `calls.manage` |
 | `POST` | `/hotel/devices` | Enregistrer : `{ label }`. Réponse : `{ device, secret }`. | `calls.manage` |
 | `DELETE` | `/hotel/devices/{id}` | Révoquer. Coupe aussitôt le service ouvert sur ce poste. | `calls.manage` |
+| `GET` | `/hotel/virtual-receptionist` | Réglage du réceptionniste virtuel (désactivé si jamais réglé). | `calls.manage` |
+| `PUT` | `/hotel/virtual-receptionist` | Enregistrer : `{ enabled, mode, teamOffFrom, teamOffUntil, notes }`. | `calls.manage` |
 
 Le propriétaire de l'hôtel (`owner: true` dans ses droits) a toutes les
 permissions.
@@ -138,6 +140,45 @@ poste clôt le précédent : un employé ne sonne que sur un poste à la fois.
 
 **Ligne d'entrée.** Passer une ligne en `isGuestEntry: true` retire ce rôle
 à l'ancienne, dans la même opération.
+
+### Réceptionniste virtuel
+
+Option de l'hôtel, payante (gratuite en phase 1). Un seul agent vocal
+LiveKit pour tous les hôtels ; ce qui change d'un hôtel à l'autre lui est
+donné à chaque appel (voir [receptionniste-virtuel/agent-builder.md](receptionniste-virtuel/agent-builder.md)).
+
+- **Modes** : `WhenNoAnswer` (l'agent prend l'appel quand personne ne
+  décroche, après la ligne de secours, ou tout de suite si personne n'est
+  de service) ; `InsteadOfTeam` (l'agent répond à la place de l'équipe,
+  pendant la plage `teamOffFrom`–`teamOffUntil` à l'heure de l'hôtel,
+  `"HH:mm"`, qui peut passer minuit ; sans plage, tout le temps).
+- **`notes`** : « Infos pour le réceptionniste » (2 000 caractères au plus) :
+  horaires du petit-déjeuner et de la réception, wifi, parking, accès,
+  règles. La fiche de l'agent y ajoute la fiche publique d'Hébergement et
+  la carte de Services du séjour.
+- **Appel pris par l'agent** : l'état reste `Answered` (les applis déjà
+  installées l'affichent comme un décroché), avec `virtualReceptionist: true`
+  côté voyageur et `answeredByAgent: true` côté hôtel. Durée maximale
+  **10 minutes**. Aucun employé ne peut le décrocher ni le raccrocher.
+- **Repli** : si LiveKit ne prend pas l'agent, l'appel suit le chemin
+  d'avant (l'équipe sonne, ou appel manqué à rappeler). Interrupteur
+  général `VirtualReceptionist:Enabled` fermé : comme si l'option n'existait pas.
+- **Résumé de fin d'appel** : `POST /api/v1/communication/agent/summary`,
+  appelé par LiveKit (sans jeton Keycloak), en-tête `X-Atoo-Agent-Key`
+  obligatoire (seule son empreinte SHA-256 est configurée ici). Corps
+  limité à 64 Kio. `204` si appliqué (ou déjà appliqué : même `job_id`),
+  `401` sans la bonne clé, `404 CALL_NOT_FOUND` si l'appel n'a pas été pris
+  par l'agent. Effets : l'appel se termine (`AgentFinished`), un message
+  pour la réception le met « à rappeler » (`callbackRequested`), les
+  demandes (`HOUSEKEEPING`, `ROOM_SERVICE`, `ASSISTANCE`) sont créées dans
+  Services du séjour. Le résumé lu est visible dans `agentSummary` du
+  journal de l'hôtel.
+- **Côté voyageur** : une fois le résumé reçu (souvent quelques secondes
+  après la fin de l'appel), l'appel porte `transmitted` :
+  `{ requests: string[], messages: string[], questions: string[] }`, en
+  texte seulement (ni catégorie, ni texte illisible). `null` avant le
+  résumé et pour un appel décroché par l'équipe. L'appli relit l'appel
+  quelques secondes après la fin pour l'afficher.
 
 ### Temps réel (SignalR, `/hubs/communication`)
 
@@ -213,6 +254,7 @@ atoo-contracts) :
 | --- | --- | --- |
 | `INVALID_REQUEST` | 400 | Requête mal formée (référence, champ manquant). |
 | `INVALID_LINE_SETTINGS` | 400 | Nom, délai, membres ou ligne de secours invalides. |
+| `INVALID_RECEPTIONIST_SETTINGS` | 400 | Réglage du réceptionniste virtuel invalide (mode, plage, longueur des infos). |
 | `OUTSIDE_CONTACT_WINDOW` | 403 | Hors de la fenêtre d'appel. |
 | `NOT_A_RING_TARGET` | 403 | Ce poste n'a pas sonné pour cet appel. |
 | `NOT_CALL_PARTICIPANT` | 403 | Pas celui qui a décroché, ou pas membre de la ligne (rappel). |

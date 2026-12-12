@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Options;
+using Atoo.Communication.Api.Calls.Agent;
 using System.Security.Claims;
 using Atoo.Communication.Api.Calls.Application;
 using Atoo.Communication.Api.Calls.Domain;
@@ -22,8 +24,16 @@ public static class CallEndpoints
     /// <summary>Secret du poste, remis une seule fois à l'enregistrement.</summary>
     public const string DeviceSecretHeader = "X-Atoo-Device-Secret";
 
+    /// <summary>Clé partagée avec LiveKit (Agent Builder › Summary endpoint › en-têtes).</summary>
+    public const string AgentKeyHeader = "X-Atoo-Agent-Key";
+
+    /// <summary>Taille maximale du corps du résumé : de quoi tenir un résumé, pas plus.</summary>
+    public const int AgentSummaryBodyLimit = 64 * 1024;
+
     public static IEndpointRouteBuilder MapCallEndpoints(this IEndpointRouteBuilder routes)
     {
+        MapAgentRoutes(routes);
+
         MapGuestRoutes(routes.MapGroup($"{Prefix}/client").RequireAuthorization(AtooPolicies.Client));
 
         // Côté hôtel, chaque groupe exige sa permission sur l'hôtel désigné
@@ -31,6 +41,71 @@ public static class CallEndpoints
         MapHotelCallRoutes(routes.MapGroup($"{Prefix}/hotel").RequireAuthorization(AtooPolicies.CallsAnswer));
         MapHotelSetupRoutes(routes.MapGroup($"{Prefix}/hotel").RequireAuthorization(AtooPolicies.CallsManage));
         return routes;
+    }
+
+    // ------------------------------------------------ Réceptionniste virtuel
+
+    /// <summary>
+    /// Résumé de fin d'appel envoyé par LiveKit. Sans jeton Keycloak (LiveKit
+    /// n'en a pas) : la clé partagée est vérifiée AVANT de lire le corps.
+    /// Mauvaise clé et option fermée donnent la même réponse.
+    /// </summary>
+    private static void MapAgentRoutes(IEndpointRouteBuilder routes)
+    {
+        routes.MapPost($"{Prefix}/agent/summary", async (
+            HttpContext http, IOptions<ReceptionistAgentOptions> options, AgentSummaryService summaries, CancellationToken ct) =>
+        {
+            var settings = options.Value;
+            if (!settings.Enabled || !settings.AcceptsSummaryKey(http.Request.Headers[AgentKeyHeader].ToString()))
+            {
+                return Results.Unauthorized();
+            }
+
+            // Lecture bornée, quel que soit le serveur devant (Kestrel applique
+            // aussi la limite ci-dessous ; ceci vaut pour un corps sans longueur annoncée).
+            var bytes = await ReadAtMostAsync(http.Request.Body, AgentSummaryBodyLimit, ct);
+            if (bytes is null)
+            {
+                return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+            }
+
+            AgentSummaryPayload? body;
+            try
+            {
+                body = System.Text.Json.JsonSerializer.Deserialize<AgentSummaryPayload>(bytes);
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                throw Invalid("Résumé illisible.");
+            }
+            if (body is null)
+            {
+                throw Invalid("Résumé absent.");
+            }
+
+            return await summaries.RecordAsync(body, ct)
+                ? Results.NoContent()
+                : throw new RuleException(RuleCode.CallNotFound, "Appel introuvable.");
+        })
+        .AllowAnonymous()
+        .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(AgentSummaryBodyLimit));
+    }
+
+    /// <summary>Le corps entier s'il tient dans <paramref name="limit"/> octets ; sinon <c>null</c>.</summary>
+    private static async Task<byte[]?> ReadAtMostAsync(Stream body, int limit, CancellationToken ct)
+    {
+        using var buffer = new MemoryStream();
+        var chunk = new byte[8192];
+        int read;
+        while ((read = await body.ReadAsync(chunk, ct)) > 0)
+        {
+            if (buffer.Length + read > limit)
+            {
+                return null;
+            }
+            buffer.Write(chunk, 0, read);
+        }
+        return buffer.ToArray();
     }
 
     // ------------------------------------------------------------ Voyageur
@@ -138,6 +213,13 @@ public static class CallEndpoints
             return LineView.From(await setup.SetMembersAsync(Hotel(http), lineId, members, ct));
         });
 
+        // Réceptionniste virtuel : réglage de l'hôtel (même droit que les lignes).
+        hotel.MapGet("/virtual-receptionist", async (HttpContext http, ReceptionistSettingsService receptionist, CancellationToken ct) =>
+            ReceptionistView.From(await receptionist.GetAsync(Hotel(http), ct)));
+
+        hotel.MapPut("/virtual-receptionist", async (ReceptionistRequest? body, HttpContext http, ReceptionistSettingsService receptionist, CancellationToken ct) =>
+            ReceptionistView.From(await receptionist.SaveAsync(Hotel(http), Employee(http), ReceptionistSettings(body), ct)));
+
         hotel.MapGet("/devices", async (HttpContext http, HotelSetupService setup, CancellationToken ct) =>
             (await setup.ListDevicesAsync(Hotel(http), ct)).Select(DeviceView.From));
 
@@ -166,6 +248,18 @@ public static class CallEndpoints
         ? throw Invalid("Les réglages de la ligne sont requis.")
         : new(body.Name ?? string.Empty, body.IsGuestEntry,
             body.RingTimeoutSeconds ?? (int)CallLine.DefaultRingTimeout.TotalSeconds, body.BackupLineId);
+
+    private static ReceptionistSettingsService.Settings ReceptionistSettings(ReceptionistRequest? body) => body is null
+        ? throw Invalid("Le réglage du réceptionniste est requis.")
+        : new(body.Enabled, body.Mode ?? throw Invalid("Le mode du réceptionniste est requis."),
+            HourOf(body.TeamOffFrom), HourOf(body.TeamOffUntil), body.Notes);
+
+    /// <summary>« 22:00 » → 22 h ; vide → pas d'heure. Tout autre format est refusé.</summary>
+    private static TimeOnly? HourOf(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null
+        : TimeOnly.TryParseExact(value, "HH:mm", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var hour)
+            ? hour
+            : throw new RuleException(RuleCode.InvalidReceptionistSettings, "Heure attendue au format HH:mm.");
 
     private static RuleException Invalid(string message) => new(RuleCode.InvalidRequest, message);
 }

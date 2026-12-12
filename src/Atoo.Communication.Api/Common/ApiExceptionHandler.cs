@@ -57,6 +57,7 @@ public sealed partial class ApiExceptionHandler(ILogger<ApiExceptionHandler> log
     {
         RuleCode.InvalidRequest
             or RuleCode.InvalidLineSettings
+            or RuleCode.InvalidReceptionistSettings
             or RuleCode.MessageTooLong
             or RuleCode.MessageEmpty => StatusCodes.Status400BadRequest,
 

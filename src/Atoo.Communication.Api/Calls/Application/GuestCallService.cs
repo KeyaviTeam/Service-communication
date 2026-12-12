@@ -1,3 +1,4 @@
+using Atoo.Communication.Api.Calls.Agent;
 using Atoo.Communication.Api.Calls.Domain;
 using Atoo.Communication.Api.Calls.Media;
 using Atoo.Communication.Api.Calls.Realtime;
@@ -16,6 +17,7 @@ public sealed class GuestCallService(
     RingTargets targets,
     ICallNotifier notifier,
     LiveKitTokenIssuer media,
+    AgentHandOff agent,
     TimeProvider clock,
     CommunicationMetrics metrics)
 {
@@ -37,6 +39,12 @@ public sealed class GuestCallService(
         try
         {
             var plan = await PlanAsync(guestId, reference, cancellationToken);
+            if (await agent.ActiveForAsync(plan.Stay.EstablishmentId, cancellationToken) is not null)
+            {
+                // Réceptionniste virtuel activé : quelqu'un répond toujours,
+                // même sans personne de service.
+                return new Availability(true, null);
+            }
             // On fait décider le domaine, sans rien enregistrer : la règle
             // « personne de service » reste écrite à un seul endroit.
             _ = plan.Start(guestId);
@@ -51,17 +59,38 @@ public sealed class GuestCallService(
     public async Task<(GuestCall Call, MediaAccess Media)> StartAsync(Guid guestId, string reference, CancellationToken cancellationToken)
     {
         var plan = await PlanAsync(guestId, reference, cancellationToken);
-        GuestCall call;
-        try
+        var receptionist = await agent.ActiveForAsync(plan.Stay.EstablishmentId, cancellationToken);
+        RuleException? noOneOnDuty = null;
+        GuestCall? call = null;
+
+        // 1. L'équipe d'abord, sauf si le réceptionniste la remplace à cette heure-ci.
+        if (receptionist is null || !receptionist.ReplacesTeamAt(plan.Now, plan.Stay.HotelTimeZone))
         {
-            call = plan.Start(guestId);
+            (call, noOneOnDuty) = TryRingTeam(plan, guestId);
         }
-        catch (RuleException rule) when (rule.Code == RuleCode.NoOneOnDuty)
+
+        // 2. Le réceptionniste virtuel : à la place de l'équipe, ou personne de service.
+        if (call is null && receptionist is not null)
+        {
+            var agentCall = GuestCall.StartWithAgent(plan.Stay, plan.Line, guestId, plan.Now);
+            if (await agent.TrySendAsync(agentCall, plan.Stay, receptionist.Notes, cancellationToken))
+            {
+                call = agentCall;
+            }
+            else if (noOneOnDuty is null)
+            {
+                // Agent injoignable alors qu'il remplaçait l'équipe : on fait
+                // sonner l'équipe, comme sans l'option.
+                (call, noOneOnDuty) = TryRingTeam(plan, guestId);
+            }
+        }
+
+        if (call is null)
         {
             // Personne de service : le voyageur reçoit la même réponse qu'avant,
             // mais l'appel est gardé comme manqué pour être rappelé.
             await RecordMissedAsync(plan, guestId, cancellationToken);
-            throw;
+            throw noOneOnDuty!;
         }
 
         db.GuestCalls.Add(call);
@@ -71,13 +100,21 @@ public sealed class GuestCallService(
         }
         catch (DbUpdateException error) when (IsOngoingCallConflict(error))
         {
+            if (call.AnsweredByAgent)
+            {
+                // L'agent est déjà parti dans la salle : on la ferme.
+                await agent.CloseRoomAsync(call);
+            }
             // Double appui très rapide : les deux requêtes sont passées par
             // la vérification, la base n'en a gardé qu'une.
             throw new RuleException(RuleCode.CallInProgress, "Un appel est déjà en cours pour ce séjour.");
         }
 
-        var ringingLine = call.Stage == RingStage.Primary ? plan.Line : plan.Backup!;
-        await notifier.RingAsync(call, ringingLine.Name, call.Rings.Select(r => r.EmployeeId));
+        if (!call.AnsweredByAgent)
+        {
+            var ringingLine = call.Stage == RingStage.Primary ? plan.Line : plan.Backup!;
+            await notifier.RingAsync(call, ringingLine.Name, call.Rings.Select(r => r.EmployeeId));
+        }
         metrics.CallStarted();
         return (call, media.ForGuest(call));
     }
@@ -116,6 +153,11 @@ public sealed class GuestCallService(
         else if (wasAnswered)
         {
             await notifier.EndedAsync(call);
+            if (call.AnsweredByAgent)
+            {
+                // L'agent quitte la salle tout de suite : chaque minute est facturée.
+                await agent.CloseRoomAsync(call);
+            }
         }
         return call;
     }
@@ -138,6 +180,19 @@ public sealed class GuestCallService(
         await db.SaveChangesAsync(cancellationToken);
         await notifier.MissedAsync(missed, plan.Line.Members.Select(m => m.EmployeeId));
         metrics.CallMissed();
+    }
+
+    /// <summary>Fait sonner l'équipe ; sans personne de service, rend le refus au lieu de le lever.</summary>
+    private static (GuestCall? Call, RuleException? NoOneOnDuty) TryRingTeam(CallPlan plan, Guid guestId)
+    {
+        try
+        {
+            return (plan.Start(guestId), null);
+        }
+        catch (RuleException rule) when (rule.Code == RuleCode.NoOneOnDuty)
+        {
+            return (null, rule);
+        }
     }
 
     /// <summary>Tout ce qu'il faut savoir avant de faire sonner, règles vérifiées.</summary>
