@@ -45,6 +45,16 @@ public sealed class ContactWindowTests
     {
         Assert.False(ContactWindow.IsOpen(Stay(isActive: false), HotelTime(day: 5, hour: 12)));
     }
+
+    [Fact]
+    public void Fermee_des_l_heure_de_depart_passee_meme_le_jour_du_depart()
+    {
+        // Départ à 12 h, heure de l'hôtel, le 7 : le jour de départ ne suffit plus.
+        var stay = Stay() with { GuestContactEndsAt = HotelTime(day: 7, hour: 12) };
+
+        Assert.True(ContactWindow.IsOpen(stay, HotelTime(day: 7, hour: 11, minute: 59)));
+        Assert.False(ContactWindow.IsOpen(stay, HotelTime(day: 7, hour: 12)));
+    }
 }
 
 public sealed class CallLineTests

@@ -57,6 +57,26 @@ public static class TestMessages
         establishment = new { name = "Hôtel de test", email = "reception@hotel.test" },
     };
 
+    /// <summary>Contenu de <c>stay.departure_passed</c> v1 : l'heure de départ <paramref name="departureAt"/> est passée.</summary>
+    public static object DeparturePassed(Guid reservation, string reference, Guid hotel, Guid? guest, DateTimeOffset departureAt) => new
+    {
+        reservationId = reservation, reference, establishmentId = hotel, clientSubject = guest,
+        checkOut = DateOnly.FromDateTime(departureAt.UtcDateTime).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+        departureAt,
+        establishment = new { name = "Hôtel de test", email = "reception@hotel.test" },
+    };
+
+    /// <summary>Contenu de <c>stay.extended</c> v1, avec les montants que ce service ne lit pas.</summary>
+    public static object Extended(
+        Guid reservation, string reference, Guid hotel, Guid? guest, DateOnly checkOut, DateTimeOffset departureAt, int addedNights = 1) => new
+    {
+        reservationId = reservation, reference, establishmentId = hotel, clientSubject = guest,
+        checkOut = checkOut.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+        departureAt, lateCheckout = addedNights == 0, addedNights,
+        addedAmount = 25000 * addedNights, totalAmount = 75000, currency = "XOF",
+        establishment = new { name = "Hôtel de test", email = "reception@hotel.test" },
+    };
+
     /// <summary>Contenu de <c>reservation.cancelled</c> v1.</summary>
     public static object Cancelled(Guid reservation, string reference, Guid hotel, Guid? guest) => new
     {

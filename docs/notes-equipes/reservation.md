@@ -13,12 +13,14 @@ File `communication.reservation-events` (créée et branchée par atoo-infra) :
 | --- | --- |
 | `reservation.confirmed` | ouvre au voyageur les appels (dans la plage de dates) et la conversation avec l'hôtel |
 | `stay.checked_in` | affiche les numéros de chambre sur le poste qui sonne |
-| `stay.checked_out` | plus d'appel ; la conversation reste ouverte 7 jours |
+| `stay.checked_out` | plus d'appel ni de nouveau message du voyageur (historique lisible) ; l'hôtel peut encore lui écrire 7 jours |
+| `stay.departure_passed` | idem, dès l'heure de départ passée (`departureAt`) ; un message plus ancien qu'une prolongation déjà reçue est ignoré |
+| `stay.extended` | rouvre appels et messages jusqu'au nouveau `departureAt` (et nouvelle date de départ), sauf départ déjà enregistré |
 | `reservation.cancelled`, `rejected`, `expired` | plus d'appel ; conversation en lecture seule |
 
 Champs lus : `reservationId`, `reference`, `establishmentId`,
 `clientSubject`, les dates, `confirmedAt` / `checkedInAt` / `checkedOutAt` /
-`cancelledAt`, `contact.name` et les `code` des chambres. Rien d'autre n'est
+`cancelledAt` / `departureAt`, `contact.name` et les `code` des chambres. Rien d'autre n'est
 gardé (ni e-mail, ni téléphone, ni montants).
 
 ## Ce qui compte pour nous

@@ -447,6 +447,10 @@ namespace Atoo.Communication.Api.Persistence.Migrations
                         .HasColumnType("character varying(200)")
                         .HasColumnName("guest_name");
 
+                    b.Property<DateTimeOffset?>("GuestWritableUntil")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("guest_writable_until");
+
                     b.Property<bool>("IsCancelled")
                         .HasColumnType("boolean")
                         .HasColumnName("is_cancelled");
@@ -765,6 +769,10 @@ namespace Atoo.Communication.Api.Persistence.Migrations
                     b.Property<DateTimeOffset?>("ConfirmedEventAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("confirmed_event_at");
+
+                    b.Property<DateTimeOffset?>("DepartureAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("departure_at");
 
                     b.Property<Guid>("EstablishmentId")
                         .HasColumnType("uuid")

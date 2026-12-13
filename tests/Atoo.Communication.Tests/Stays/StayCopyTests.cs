@@ -190,12 +190,13 @@ public sealed class StayCopyTests(PostgresFixture database) : IDisposable
         var (reservation, reference, guest, client) = NewReservation();
         await ConfirmAsync(reservation, reference, guest, Today, Today.AddDays(2));
 
-        await _api.PublishAsync("stay.checked_out", TestMessages.CheckedOut(reservation, reference, _hotel, guest));
+        await _api.PublishAsync("stay.checked_out", TestMessages.CheckedOut(reservation, reference, _hotel, guest, at: _api.Clock.GetUtcNow()));
         await _api.PublishAsync("stay.checked_in", TestMessages.CheckedIn(reservation, reference, _hotel, guest, Today.AddDays(2), "204"));
 
-        // Reparti : plus d'appel. La conversation reste ouverte quelques jours (oubli, facture…).
+        // Reparti : plus d'appel, et le voyageur ne peut plus écrire à l'hôtel
+        // (la conversation reste lisible ; l'hôtel peut encore lui écrire, voir StayDepartureTests).
         Assert.Equal("OUTSIDE_CONTACT_WINDOW", await CallReasonAsync(client, reference));
-        Assert.True((await BodyAsync(await ConversationAsync(client, reference))).GetProperty("canWrite").GetBoolean());
+        Assert.False((await BodyAsync(await ConversationAsync(client, reference))).GetProperty("canWrite").GetBoolean());
     }
 
     [Fact]

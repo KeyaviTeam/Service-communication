@@ -176,6 +176,17 @@ public sealed class MessagingService(
                 return (conversation, side, already, false);
             }
 
+            if (side == ConversationSide.Guest && conversation.Kind == ConversationKind.Stay)
+            {
+                // Le voyageur écrit à son hôtel : on relit le séjour juste avant
+                // (départ, heure de départ passée, prolongation) plutôt que de se
+                // fier à la dernière ouverture de l'écran. Un séjour qui n'est
+                // plus le sien répond « introuvable », comme partout ailleurs.
+                var stay = await stays.FindForGuestAsync(participant.Id, conversation.ReservationReference!, cancellationToken)
+                    ?? throw new RuleException(RuleCode.ConversationNotFound, "Conversation introuvable.");
+                conversation.Refresh(stay);
+            }
+
             var now = clock.GetUtcNow();
             var oneMinuteAgo = now.AddMinutes(-1);
             MessageRules.EnsureCanPost(await db.Messages.CountAsync(

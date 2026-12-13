@@ -237,6 +237,8 @@ atoo-contracts) :
 | `reservation.confirmed` | la réservation existe pour le voyageur : hôtel, compte (`clientSubject`), dates, nom du contact (affiché sur le poste qui sonne) |
 | `stay.checked_in` | les numéros de chambre (affichés sur le poste qui sonne) |
 | `stay.checked_out` | séjour terminé : plus d'appel |
+| `stay.departure_passed` | heure de départ passée : plus d'appel, même avant la fin du jour de départ |
+| `stay.extended` | prolongation : appels rouverts jusqu'à la nouvelle heure de départ (sauf départ enregistré) |
 | `reservation.cancelled`, `rejected`, `expired` | réservation fermée : plus d'appel, conversation en lecture seule |
 
 - Seule une réservation **confirmée** (ou dont l'arrivée est connue) ouvre

@@ -38,6 +38,8 @@ public sealed record MessagePageView(IReadOnlyList<MessageView> Messages, bool H
 /// <param name="GuestId">Compte du voyageur : pour l'équipe ATOO seulement (retrouver le client).</param>
 /// <param name="ReadByOtherSide">Dernier de MES messages lus par l'autre côté (« Vu »).</param>
 /// <param name="IsAwaitingTeam">Le dernier mot est au demandeur : l'équipe doit répondre.</param>
+/// <param name="CanWrite">Le côté qui regarde peut-il écrire maintenant ?</param>
+/// <param name="WritableUntil">Jusqu'à quand le côté qui regarde peut écrire.</param>
 public sealed record ConversationView(
     Guid Id,
     ConversationKind Kind,
@@ -61,8 +63,10 @@ public sealed record ConversationView(
         viewer == ConversationSide.Atoo ? conversation.GuestId : null,
         // Le nom du voyageur ne sert qu'à l'équipe (le voyageur connaît le sien).
         viewer == ConversationSide.Guest ? null : conversation.GuestName,
-        conversation.CanWrite(now),
-        conversation.WritableUntil,
+        // Propres au côté : après l'heure de départ, le voyageur ne peut plus
+        // écrire, l'hôtel encore (jusqu'à 7 jours après le départ).
+        conversation.CanWrite(viewer, now),
+        conversation.WritableUntilFor(viewer),
         conversation.IsAwaitingTeam,
         conversation.LastMessageAt,
         conversation.LastMessagePreview,

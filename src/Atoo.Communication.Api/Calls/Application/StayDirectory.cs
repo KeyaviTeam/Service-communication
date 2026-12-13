@@ -50,7 +50,8 @@ public sealed class DbStayDirectory(CommunicationDbContext db, IOptions<StayOpti
             stay.CheckOut,
             stay.IsActive,
             options.Value.TimeZone,
-            stay.IsCancelled);
+            stay.IsCancelled,
+            stay.GuestContactEndsAt);
     }
 }
 

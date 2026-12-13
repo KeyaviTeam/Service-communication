@@ -46,10 +46,14 @@ les appels.
 
 ## 3. Quand peut-on écrire
 
-- **Séjour** : dès que la réservation est **confirmée**, et **jusqu'à 7 jours
-  après le départ** (objet oublié, facture). Ensuite la conversation reste
-  lisible, mais on ne peut plus y écrire. Annulée ou refusée : lisible, plus
-  d'écriture.
+- **Séjour** : dès que la réservation est **confirmée**. Le **voyageur** écrit
+  jusqu'à l'**heure de départ** (`stay.departure_passed`) ou jusqu'au départ
+  enregistré (`stay.checked_out`) ; une prolongation (`stay.extended`) rouvre
+  jusqu'à la nouvelle heure. L'**hôtel** peut encore lui écrire **jusqu'à
+  7 jours après le départ** (objet oublié, facture). Ensuite la conversation
+  reste lisible, mais on ne peut plus y écrire. Annulée ou refusée : lisible,
+  plus d'écriture. `canWrite` et `writableUntil` sont donnés pour le côté qui
+  regarde.
 - **Support** : toujours ouvert. Les horaires de réponse d'ATOO sont affichés
   par l'application, pas imposés par le service.
 
@@ -169,7 +173,7 @@ architecture ? Ce service publiera l'événement ; il lui faut un destinataire.
 | `code` | HTTP | Sens |
 | --- | --- | --- |
 | `CONVERSATION_NOT_FOUND` | 404 | Conversation introuvable (ou pas la vôtre). |
-| `CONVERSATION_CLOSED` | 409 | Lisible, mais on ne peut plus y écrire (séjour fini depuis 7 jours, annulé). |
+| `CONVERSATION_CLOSED` | 409 | Lisible, mais on ne peut plus y écrire (voyageur après son heure de départ, séjour fini depuis 7 jours, annulé). |
 | `MESSAGE_TOO_LONG` | 400 | Plus de 2 000 caractères. |
 | `MESSAGE_EMPTY` | 400 | Message vide. |
 | `TOO_MANY_MESSAGES` | 429 | Plus de 20 messages par minute. |

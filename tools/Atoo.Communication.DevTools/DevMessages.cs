@@ -75,7 +75,7 @@ internal static class DevMessages
             establishment = Hotel,
         }, env);
 
-    /// <summary>Le voyageur repart : plus d'appel, la conversation reste ouverte 7 jours.</summary>
+    /// <summary>Le voyageur repart : plus d'appel ni de nouveau message de sa part ; l'hôtel peut encore lui écrire 7 jours.</summary>
     public static Task CheckOutAsync(string reference, Guid guest, IReadOnlyDictionary<string, string> env) =>
         PublishAsync("stay.checked_out", new
         {

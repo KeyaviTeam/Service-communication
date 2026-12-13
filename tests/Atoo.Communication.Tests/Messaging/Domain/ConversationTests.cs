@@ -75,6 +75,35 @@ public sealed class ConversationTests
         Assert.False(conversation.IsAwaitingTeam);
     }
 
+    [Fact]
+    public void Apres_l_heure_de_depart_le_voyageur_n_ecrit_plus_mais_l_hotel_si()
+    {
+        var departure = Now.AddHours(2);
+        var conversation = Conversation.ForStay(Given.Stay() with { GuestContactEndsAt = departure }, Given.Guest, Now);
+        var after = departure.AddMinutes(1);
+
+        Assert.True(conversation.CanWrite(ConversationSide.Guest, Now));
+        Assert.False(conversation.CanWrite(ConversationSide.Guest, after));
+        Assert.Equal(departure, conversation.WritableUntilFor(ConversationSide.Guest));
+        Assert.Equal(RuleCode.ConversationClosed, Given.Refusal(() =>
+            conversation.Post(ConversationSide.Guest, Given.Guest, "Encore là ?", Guid.NewGuid(), null, after)));
+
+        // Objet oublié : l'hôtel écrit encore, dans la limite des 7 jours après le départ.
+        Assert.True(conversation.CanWrite(ConversationSide.Hotel, after));
+        Assert.Equal(conversation.WritableUntil, conversation.WritableUntilFor(ConversationSide.Hotel));
+        conversation.Post(ConversationSide.Hotel, Given.Awa, "Vous avez oublié un chargeur.", Guid.NewGuid(), null, after);
+    }
+
+    [Fact]
+    public void Une_prolongation_rouvre_l_envoi_au_voyageur()
+    {
+        var conversation = Conversation.ForStay(Given.Stay() with { GuestContactEndsAt = Now }, Given.Guest, Now);
+
+        conversation.FollowStay(Given.Stay().CheckOut.AddDays(1), Now.AddDays(1), TimeZoneInfo.Utc);
+
+        Assert.True(conversation.CanWrite(ConversationSide.Guest, Now.AddHours(1)));
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

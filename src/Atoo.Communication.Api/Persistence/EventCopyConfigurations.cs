@@ -57,6 +57,7 @@ internal sealed class StayConfiguration : IEntityTypeConfiguration<Stay>
         stay.Ignore(s => s.IsConfirmed);
         stay.Ignore(s => s.IsCancelled);
         stay.Ignore(s => s.IsActive);
+        stay.Ignore(s => s.GuestContactEndsAt);
 
         // L'appli désigne un séjour par sa référence : une seule ligne par
         // référence, et la recherche d'un voyageur (référence + compte) est directe.

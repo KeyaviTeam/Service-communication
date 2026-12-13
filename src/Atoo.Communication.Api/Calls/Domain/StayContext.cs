@@ -13,6 +13,11 @@ namespace Atoo.Communication.Api.Calls.Domain;
 /// <param name="IsActive">Réservation confirmée : on peut appeler l'hôtel.</param>
 /// <param name="HotelTimeZone">Fuseau de l'hôtel, pour juger « aujourd'hui » chez lui.</param>
 /// <param name="IsCancelled">Annulée, refusée ou expirée : on ne peut plus écrire à l'hôtel.</param>
+/// <param name="GuestContactEndsAt">
+/// Heure de départ passée ou départ enregistré (<see cref="Stays.Stay.GuestContactEndsAt"/>) :
+/// à partir de là, le voyageur ne peut plus appeler ni écrire à l'hôtel.
+/// <c>null</c> : pas encore connue, seule la date de départ compte.
+/// </param>
 public sealed record StayContext(
     string Reference,
     Guid EstablishmentId,
@@ -22,7 +27,8 @@ public sealed record StayContext(
     DateOnly CheckOut,
     bool IsActive,
     TimeZoneInfo HotelTimeZone,
-    bool IsCancelled = false);
+    bool IsCancelled = false,
+    DateTimeOffset? GuestContactEndsAt = null);
 
 /// <summary>
 /// Période pendant laquelle un voyageur peut appeler son hôtel.
@@ -34,11 +40,17 @@ public static class ContactWindow
 
     /// <summary>
     /// Ouverte de 3 jours avant l'arrivée jusqu'à la fin du jour de départ,
-    /// en heure locale de l'hôtel, pour une réservation active.
+    /// en heure locale de l'hôtel, pour une réservation active. Fermée plus
+    /// tôt dès que l'heure de départ est passée (rouverte par une prolongation,
+    /// qui repousse cette heure).
     /// </summary>
     public static bool IsOpen(StayContext stay, DateTimeOffset now)
     {
         if (!stay.IsActive)
+        {
+            return false;
+        }
+        if (stay.GuestContactEndsAt is { } endsAt && now >= endsAt)
         {
             return false;
         }

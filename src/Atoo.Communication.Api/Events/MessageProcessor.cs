@@ -44,6 +44,8 @@ public sealed class MessageProcessor(CommunicationDbContext db, StaffAccessServi
         ["reservation.confirmed"] = (1, (m, ct) => Checked(() => stays.ApplyAsync(MessageData.Read<ReservationConfirmedV1>(m).ToFact(m), ct))),
         ["stay.checked_in"] = (1, (m, ct) => Checked(() => stays.ApplyAsync(MessageData.Read<StayCheckedInV1>(m).ToFact(), ct))),
         ["stay.checked_out"] = (1, (m, ct) => Checked(() => stays.ApplyAsync(MessageData.Read<StayCheckedOutV1>(m).ToFact(), ct))),
+        ["stay.departure_passed"] = (1, (m, ct) => Checked(() => stays.ApplyAsync(MessageData.Read<StayDeparturePassedV1>(m).ToFact(), ct))),
+        ["stay.extended"] = (1, (m, ct) => Checked(() => stays.ApplyAsync(MessageData.Read<StayExtendedV1>(m).ToFact(), ct))),
         ["reservation.cancelled"] = (1, (m, ct) => Checked(() => stays.ApplyAsync(MessageData.Read<ReservationCancelledV1>(m).ToFact(), ct))),
         ["reservation.rejected"] = (1, (m, ct) => Checked(() => stays.ApplyAsync(MessageData.Read<ReservationEndedV1>(m).ToFact(m), ct))),
         ["reservation.expired"] = (1, (m, ct) => Checked(() => stays.ApplyAsync(MessageData.Read<ReservationEndedV1>(m).ToFact(m), ct))),

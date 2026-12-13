@@ -91,6 +91,26 @@ internal sealed record StayCheckedOutV1(Guid ReservationId, string Reference, Gu
     public StayCheckedOut ToFact() => new(ReservationId, Reference, EstablishmentId, ClientSubject, CheckedOutAt);
 }
 
+/// <summary>
+/// <c>stay.departure_passed</c> v1 : l'heure de départ est passée sans départ
+/// enregistré. Le voyageur ne peut plus appeler ni écrire à l'hôtel.
+/// </summary>
+internal sealed record StayDeparturePassedV1(
+    Guid ReservationId, string Reference, Guid EstablishmentId, Guid? ClientSubject, DateTimeOffset DepartureAt)
+{
+    public StayDeparturePassed ToFact() => new(ReservationId, Reference, EstablishmentId, ClientSubject, DepartureAt);
+}
+
+/// <summary>
+/// <c>stay.extended</c> v1 : départ tardif ou nuits de plus. Seules la date et
+/// l'heure de départ sont lues (ni nuits ni montants).
+/// </summary>
+internal sealed record StayExtendedV1(
+    Guid ReservationId, string Reference, Guid EstablishmentId, Guid? ClientSubject, DateOnly CheckOut, DateTimeOffset DepartureAt)
+{
+    public StayExtended ToFact() => new(ReservationId, Reference, EstablishmentId, ClientSubject, CheckOut, DepartureAt);
+}
+
 /// <summary><c>reservation.cancelled</c> v1 : annulée (par le voyageur, l'hôtel ou ATOO).</summary>
 internal sealed record ReservationCancelledV1(Guid ReservationId, string Reference, Guid EstablishmentId, Guid? ClientSubject, DateTimeOffset CancelledAt)
 {

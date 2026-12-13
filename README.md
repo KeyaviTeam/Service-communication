@@ -135,7 +135,7 @@ s'il est valide : c'est le fil à suivre dans les journaux.
 **Messages** : files `communication.catalogue-events` (droits des employés,
 `staff.access.updated`) et `communication.reservation-events` (réservations :
 `reservation.confirmed`, `cancelled`, `rejected`, `expired`, `stay.checked_in`,
-`stay.checked_out`), créées par atoo-infra. Un message incohérent part
+`stay.checked_out`, `stay.departure_passed`, `stay.extended`), créées par atoo-infra. Un message incohérent part
 aussitôt en file d'erreur (`….dlq`), intact ; une panne passagère (base
 indisponible) le remet en file avec un délai croissant.
 

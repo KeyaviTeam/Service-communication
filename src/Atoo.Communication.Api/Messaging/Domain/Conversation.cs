@@ -73,6 +73,14 @@ public sealed class Conversation
     /// <summary>Au-delà, la conversation reste lisible mais on ne peut plus y écrire. <c>null</c> : toujours ouverte.</summary>
     public DateTimeOffset? WritableUntil { get; private set; }
 
+    /// <summary>
+    /// Séjour seulement : le VOYAGEUR ne peut plus écrire à partir de cet
+    /// instant (heure de départ passée ou départ enregistré). L'hôtel, lui,
+    /// peut encore lui écrire jusqu'à <see cref="WritableUntil"/> (objet
+    /// oublié, facture). <c>null</c> : heure de départ pas encore connue.
+    /// </summary>
+    public DateTimeOffset? GuestWritableUntil { get; private set; }
+
     /// <summary>Réservation annulée, refusée ou expirée.</summary>
     public bool IsCancelled { get; private set; }
 
@@ -146,10 +154,25 @@ public sealed class Conversation
 
         GuestName = stay.GuestName;
         IsCancelled = stay.IsCancelled;
+        FollowStay(stay.CheckOut, stay.GuestContactEndsAt, stay.HotelTimeZone);
+    }
+
+    /// <summary>
+    /// Suit la fin du séjour : date de départ (prolongation comprise) et fin
+    /// du contact du voyageur. Appelé à l'ouverture par le voyageur, et à
+    /// chaque départ, départ passé ou prolongation reçus d'Hébergement.
+    /// </summary>
+    public void FollowStay(DateOnly checkOut, DateTimeOffset? guestContactEndsAt, TimeZoneInfo hotelTimeZone)
+    {
+        if (Kind != ConversationKind.Stay)
+        {
+            throw new InvalidOperationException("Seule une conversation de séjour suit un séjour.");
+        }
 
         // Fin du 7e jour après le départ, à minuit HEURE DE L'HÔTEL.
-        var lastDayEnd = stay.CheckOut.AddDays(DaysAfterCheckOut + 1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
-        WritableUntil = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(lastDayEnd, stay.HotelTimeZone), TimeSpan.Zero);
+        var lastDayEnd = checkOut.AddDays(DaysAfterCheckOut + 1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
+        WritableUntil = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(lastDayEnd, hotelTimeZone), TimeSpan.Zero);
+        GuestWritableUntil = guestContactEndsAt;
     }
 
     /// <summary>De quel côté est ce participant, ou <c>null</c> s'il n'a rien à faire ici.</summary>
@@ -168,6 +191,25 @@ public sealed class Conversation
     };
 
     public bool CanWrite(DateTimeOffset now) => !IsCancelled && (WritableUntil is null || now < WritableUntil);
+
+    /// <summary>
+    /// Ce côté peut-il écrire ? Comme <see cref="CanWrite(DateTimeOffset)"/>,
+    /// et, pour le voyageur d'un séjour, pas après l'heure de départ.
+    /// </summary>
+    public bool CanWrite(ConversationSide side, DateTimeOffset now) =>
+        CanWrite(now) && !IsGuestClosed(side, now);
+
+    /// <summary>Jusqu'à quand ce côté peut écrire (le plus tôt des deux limites pour le voyageur d'un séjour).</summary>
+    public DateTimeOffset? WritableUntilFor(ConversationSide side) =>
+        side == ConversationSide.Guest && Kind == ConversationKind.Stay
+            && GuestWritableUntil is { } guestEnd && (WritableUntil is null || guestEnd < WritableUntil)
+            ? guestEnd
+            : WritableUntil;
+
+    /// <summary>Le voyageur d'un séjour dont l'heure de départ est passée (ou le départ enregistré).</summary>
+    private bool IsGuestClosed(ConversationSide side, DateTimeOffset now) =>
+        side == ConversationSide.Guest && Kind == ConversationKind.Stay
+        && GuestWritableUntil is { } guestEnd && now >= guestEnd;
 
     /// <summary>Écrit un message au nom d'un côté de la conversation.</summary>
     /// <param name="reservationReference">
@@ -190,6 +232,12 @@ public sealed class Conversation
             throw new RuleException(RuleCode.ConversationClosed, IsCancelled
                 ? "Cette réservation est annulée : la conversation reste lisible, mais fermée."
                 : $"Cette conversation est fermée {DaysAfterCheckOut} jours après le départ. Écrivez au support ATOO si besoin.");
+        }
+        if (IsGuestClosed(side, now))
+        {
+            // L'historique reste lisible ; seul l'envoi est refusé.
+            throw new RuleException(RuleCode.ConversationClosed,
+                "Votre séjour est terminé : vous ne pouvez plus écrire à l'hôtel. Écrivez au support ATOO si besoin.");
         }
 
         var cleanText = MessageRules.Clean(text);

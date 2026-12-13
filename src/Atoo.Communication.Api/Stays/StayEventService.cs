@@ -1,4 +1,5 @@
 using Atoo.Communication.Api.Calls.Application;
+using Atoo.Communication.Api.Messaging.Domain;
 using Atoo.Communication.Api.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -18,6 +19,14 @@ public sealed record StayCheckedIn(
 /// <summary>Contenu utile de <c>stay.checked_out</c>.</summary>
 public sealed record StayCheckedOut(
     Guid ReservationId, string Reference, Guid EstablishmentId, Guid? GuestId, DateTimeOffset CheckedOutAt);
+
+/// <summary>Contenu utile de <c>stay.departure_passed</c> : l'heure de départ est passée sans départ enregistré.</summary>
+public sealed record StayDeparturePassed(
+    Guid ReservationId, string Reference, Guid EstablishmentId, Guid? GuestId, DateTimeOffset DepartureAt);
+
+/// <summary>Contenu utile de <c>stay.extended</c> : nouvelle date et nouvelle heure de départ.</summary>
+public sealed record StayExtended(
+    Guid ReservationId, string Reference, Guid EstablishmentId, Guid? GuestId, DateOnly CheckOut, DateTimeOffset DepartureAt);
 
 /// <summary>
 /// Contenu utile de <c>reservation.cancelled</c>, <c>rejected</c> ou
@@ -87,6 +96,36 @@ public sealed class StayEventService(CommunicationDbContext db, IOptions<StayOpt
         var stay = await FindOrOpenAsync(
             departure.ReservationId, departure.Reference, departure.EstablishmentId, departure.GuestId, leftOn, leftOn, ct);
         stay.CheckOutAt(departure.GuestId, departure.CheckedOutAt);
+        // Reparti : le voyageur ne peut plus écrire à l'hôtel (l'hôtel, lui, le peut encore).
+        await FollowConversationAsync(stay, ct);
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task ApplyAsync(StayDeparturePassed passed, CancellationToken ct)
+    {
+        // Réservation inconnue ici (jamais confirmée pour ce service) : rien à
+        // fermer. Le message est noté comme traité, sans créer de séjour.
+        var stay = await FindKnownAsync(passed.ReservationId, passed.Reference, passed.EstablishmentId, passed.GuestId, ct);
+        if (stay is null)
+        {
+            return;
+        }
+        stay.DeparturePassed(passed.GuestId, passed.DepartureAt);
+        await FollowConversationAsync(stay, ct);
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task ApplyAsync(StayExtended extended, CancellationToken ct)
+    {
+        var stay = await FindKnownAsync(extended.ReservationId, extended.Reference, extended.EstablishmentId, extended.GuestId, ct);
+        if (stay is null)
+        {
+            return;
+        }
+        // Vérifié ici plutôt que laissé à la contrainte de la base (voir l'arrivée).
+        CheckDates(stay.CheckIn, extended.CheckOut);
+        stay.Extend(extended.GuestId, extended.CheckOut, extended.DepartureAt);
+        await FollowConversationAsync(stay, ct);
         await db.SaveChangesAsync(ct);
     }
 
@@ -107,16 +146,7 @@ public sealed class StayEventService(CommunicationDbContext db, IOptions<StayOpt
     private async Task<Stay> FindOrOpenAsync(
         Guid reservationId, string reference, Guid establishmentId, Guid? guestId, DateOnly checkIn, DateOnly checkOut, CancellationToken ct)
     {
-        if (reservationId == Guid.Empty || establishmentId == Guid.Empty || guestId == Guid.Empty)
-        {
-            throw new ArgumentException("reservationId, establishmentId ou clientSubject vide.");
-        }
-        if (!StayReference.IsValid(reference))
-        {
-            throw new ArgumentException("reference hors format.");
-        }
-
-        var stay = await db.Stays.SingleOrDefaultAsync(s => s.ReservationId == reservationId, ct);
+        var stay = await FindKnownAsync(reservationId, reference, establishmentId, guestId, ct);
         if (stay is null)
         {
             // Une référence désigne une seule réservation. Une autre
@@ -129,13 +159,43 @@ public sealed class StayEventService(CommunicationDbContext db, IOptions<StayOpt
             }
             stay = Stay.Open(reservationId, reference, establishmentId, guestId, checkIn, checkOut);
             db.Stays.Add(stay);
-            return stay;
         }
+        return stay;
+    }
+
+    /// <summary>
+    /// Le séjour connu, ou <c>null</c> : un départ passé ou une prolongation
+    /// ne crée jamais de séjour (ils ne disent ni l'arrivée ni le nom). Le
+    /// contenu est vérifié comme pour les autres messages.
+    /// </summary>
+    private async Task<Stay?> FindKnownAsync(Guid reservationId, string reference, Guid establishmentId, Guid? guestId, CancellationToken ct)
+    {
+        if (reservationId == Guid.Empty || establishmentId == Guid.Empty || guestId == Guid.Empty)
+        {
+            throw new ArgumentException("reservationId, establishmentId ou clientSubject vide.");
+        }
+        if (!StayReference.IsValid(reference))
+        {
+            throw new ArgumentException("reference hors format.");
+        }
+        var stay = await db.Stays.SingleOrDefaultAsync(s => s.ReservationId == reservationId, ct);
         // Même réservation, autre hôtel ou autre référence : le message ment.
         // On ne déplace jamais un séjour (et ses appels, sa conversation) vers un autre hôtel.
-        return stay.Matches(reference, establishmentId)
+        return stay is null || stay.Matches(reference, establishmentId)
             ? stay
             : throw new ArgumentException("reference ou establishmentId différent du séjour connu.");
+    }
+
+    /// <summary>
+    /// La conversation du séjour, si le voyageur l'a déjà ouverte, suit la
+    /// nouvelle fin du contact : sa liste de conversations dit tout de suite
+    /// s'il peut encore écrire, sans attendre qu'il rouvre l'écran.
+    /// </summary>
+    private async Task FollowConversationAsync(Stay stay, CancellationToken ct)
+    {
+        var conversation = await db.Conversations.SingleOrDefaultAsync(
+            c => c.Kind == ConversationKind.Stay && c.ReservationReference == stay.Reference, ct);
+        conversation?.FollowStay(stay.CheckOut, stay.GuestContactEndsAt, options.Value.TimeZone);
     }
 
     /// <summary>Le jour, à l'hôtel, d'un instant donné.</summary>
