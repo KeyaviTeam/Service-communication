@@ -28,7 +28,7 @@ public sealed record HotelFacts(
 public sealed record RoomFacts(
     string Name,
     string? Description,
-    int? SurfaceM2,
+    decimal? SurfaceM2,
     int? Adults,
     int? Children,
     decimal? NightlyPrice,
@@ -131,7 +131,7 @@ public sealed partial class HttpHotelDirectory(
     private sealed record PublicRoom(
         [property: JsonPropertyName("name")] string? Name,
         [property: JsonPropertyName("description")] string? Description,
-        [property: JsonPropertyName("surfaceM2")] int? SurfaceM2,
+        [property: JsonPropertyName("surfaceM2")] decimal? SurfaceM2, // servie en décimal (30.00) : un int faisait échouer toute la fiche
         [property: JsonPropertyName("capaciteAdultes")] int? CapaciteAdultes,
         [property: JsonPropertyName("capaciteEnfants")] int? CapaciteEnfants,
         [property: JsonPropertyName("nightlyPrice")] decimal? NightlyPrice,

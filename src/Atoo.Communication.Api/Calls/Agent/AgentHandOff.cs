@@ -204,7 +204,7 @@ public sealed partial class AgentHandOff(
                 ? room.Children is > 0 ? $"{room.Adults} adultes et {room.Children} enfants" : $"{room.Adults} adultes"
                 : null;
             Line(text, "Capacité", people);
-            Line(text, "Surface", room.SurfaceM2 is > 0 ? $"{room.SurfaceM2} m²" : null);
+            Line(text, "Surface", room.SurfaceM2 is > 0 ? string.Create(CultureInfo.InvariantCulture, $"{room.SurfaceM2:0.##} m²") : null);
             Line(text, "Équipements", room.Amenities.Count > 0 ? string.Join(", ", room.Amenities.Take(AmenitiesMax).Select(a => a.Trim())) : null);
             Line(text, "Présentation", Shorten(room.Description, 200));
         }

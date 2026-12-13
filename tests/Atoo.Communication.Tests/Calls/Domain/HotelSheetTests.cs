@@ -13,14 +13,15 @@ namespace Atoo.Communication.Tests.Calls.Domain;
 public sealed class HotelSheetTests
 {
     // Extrait de la vraie forme de GET /api/v1/public/establishments/{id} (dev, 2026-12-12).
+    // Surface et prix arrivent en décimaux (30.00, 25000.0000) : un champ entier faisait tomber toute la fiche (2026-12-13).
     private const string Fiche = """
         {"publicId":"9465e80c-2b97-4e06-a5d7-b05d8f6d9bfe","name":"Hôtel du Plateau","description":"Au cœur du Plateau.",
          "address":"Boulevard de la République","cityName":"Abidjan","countryName":"Côte d'Ivoire",
          "checkInTime":"12:00","checkOutTime":"12:00","nightStartTime":"20:00","nightEndTime":"10:00",
          "receptionPhone":"+2250700000000","currency":"XOF",
          "roomCategories":[
-           {"name":"Luxe","description":"Vue sur la lagune","surfaceM2":30,"couchage":1,"capaciteAdultes":2,"capaciteEnfants":0,
-            "nightlyPrice":25000,"stayPrice":50000,"weeklyPrice":null,"monthlyPrice":null,"minNights":null,
+           {"name":"Luxe","description":"Vue sur la lagune","surfaceM2":30.00,"couchage":1,"capaciteAdultes":2,"capaciteEnfants":0,
+            "nightlyPrice":25000.0000,"stayPrice":50000.0000,"weeklyPrice":null,"monthlyPrice":null,"minNights":null,
             "amenities":["Baignoire","Climatisation","Wifi"],"totalRoomCount":20,"availableRoomCount":19},
            {"name":"","nightlyPrice":1},
            null
