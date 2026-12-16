@@ -26,12 +26,14 @@ public sealed record GuestCallView(
     DateTimeOffset? EndedAt,
     CallEndReason? EndReason,
     bool VirtualReceptionist,
-    GuestAgentNotes? Transmitted)
+    GuestAgentNotes? Transmitted,
+    CallDirection Direction,
+    string? HotelName)
 {
     public static GuestCallView From(GuestCall call) => new(
         call.Id, call.Status, call.ReservationReference, call.CreatedAt,
         call.RingDeadline, call.AnsweredAt, call.EndedAt, call.EndReason, call.AnsweredByAgent,
-        GuestAgentNotes.From(call));
+        GuestAgentNotes.From(call), call.Direction, call.HotelName);
 }
 
 /// <summary>
@@ -60,7 +62,7 @@ public sealed record GuestAgentNotes(
     }
 }
 
-/// <summary>Réponse au lancement d'un appel : l'appel et l'accès à la voix.</summary>
+/// <summary>Réponse au lancement d'un appel (ou au décroché d'un rappel) : l'appel et l'accès à la voix.</summary>
 public sealed record StartedCallView(GuestCallView Call, MediaAccess Media);
 
 /// <summary>Réponse à « puis-je appeler ? ». <c>Reason</c> est un code du contrat (§7).</summary>
@@ -90,7 +92,10 @@ public sealed record HotelCallView(
     IReadOnlyList<RingView> Rings,
     bool AnsweredByAgent,
     bool CallbackRequested,
-    AgentSummary? AgentSummary)
+    AgentSummary? AgentSummary,
+    CallDirection Direction,
+    Guid? PlacedBy,
+    Guid? CallbackOfCallId)
 {
     public static HotelCallView From(GuestCall call) => new(
         call.Id, call.Status, call.Stage, call.LineId, call.ReservationReference, call.CallerName, call.RoomNumber,
@@ -98,10 +103,11 @@ public sealed record HotelCallView(
         call.CallbackClaimedBy, call.CallbackClaimedAt, call.CallbackDoneAt,
         [.. call.Rings.Select(r => new RingView(r.EmployeeId, r.Stage, r.RungAt, r.DeclinedAt))],
         call.AnsweredByAgent, call.CallbackRequested,
-        call.AgentSummaryJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<AgentSummary>(call.AgentSummaryJson));
+        call.AgentSummaryJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<AgentSummary>(call.AgentSummaryJson),
+        call.Direction, call.PlacedBy, call.CallbackOfCallId);
 }
 
-/// <summary>Réponse au décroché : l'appel et l'accès à la voix.</summary>
+/// <summary>Réponse au décroché, ou au lancement d'un rappel vers le voyageur : l'appel et l'accès à la voix.</summary>
 public sealed record AnsweredCallView(HotelCallView Call, MediaAccess Media);
 
 public sealed record LineView(

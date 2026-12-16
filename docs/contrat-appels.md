@@ -286,3 +286,46 @@ contrat change avec lui.
 Pour chaque appel : hôtel, ligne, réservation, voyageur, qui a sonné, qui a
 décroché, horaires, durée, motif de fin, et plus tard des indicateurs de
 qualité (délai, pertes). **Jamais la voix.**
+
+## 9. La réception rappelle le voyageur (« Appeler dans l'appli »)
+
+Depuis un appel **à rappeler** (manqué, ou message laissé au réceptionniste
+virtuel), un membre de la ligne appelée fait sonner l'appli du voyageur.
+L'appel garde le même modèle, avec `direction: "HotelToGuest"` (les autres
+appels sont `"GuestToHotel"`). Vues voyageur et hôtel : champ `direction` ;
+vue voyageur : `hotelName` ; vue hôtel : `placedBy`, `callbackOfCallId`.
+
+| Route | Qui | Effet |
+| --- | --- | --- |
+| `POST /api/v1/communication/hotel/calls/{id}/callback/call` | membre de la ligne (`calls.answer`) | 201 `{ call, media }` : le rappel sonne 30 s chez le voyageur ; l'employé entre dans la salle tout de suite. L'appel `{id}` est pris en charge par lui (reste à « Marquer rappelé »). |
+| `POST /api/v1/communication/client/calls/{id}/answer` | le voyageur de l'appel | `{ call, media }` : décroché, il rejoint la salle. |
+| `POST /api/v1/communication/client/calls/{id}/decline` | le voyageur de l'appel | Refus : `Missed`, sans notification « manqué ». |
+| `POST …/client/calls/{id}/hangup` | le voyageur | Pendant la sonnerie : comme un refus. |
+| `POST …/hotel/calls/{id}/hangup` | l'employé qui appelle (seul) | Pendant la sonnerie : `Cancelled`, le téléphone du voyageur se tait. |
+
+États : `Ringing` → `Answered` → `Ended`, ou `Ringing` → `Missed` (refus,
+30 s sans réponse) / `Cancelled` (l'employé renonce). Pas de ligne de
+secours ni de réceptionniste virtuel sur un rappel. Un rappel resté sans
+réponse **n'est pas** lui-même « à rappeler » : l'appel d'origine le reste.
+
+Garde-fous : appel de l'hôtel du jeton (sinon `CALL_NOT_FOUND`), employé
+membre de la ligne (`NOT_CALL_PARTICIPANT`), rappel pas pris par un
+collègue (`CALLBACK_ALREADY_CLAIMED`), séjour dans sa fenêtre d'appel
+(`OUTSIDE_CONTACT_WINDOW`), un seul appel vivant par séjour
+(`CALL_IN_PROGRESS`), au plus **3 rappels en 10 minutes** par séjour
+(`TOO_MANY_CALLS`). Les rappels ne comptent pas dans les 5 essais du voyageur.
+
+Temps réel : `CallIncoming` `{ callId, hotelName, reservationReference,
+ringDeadline }` vers le voyageur ; `CallAnswered` va aussi à l'employé qui
+appelle ; `CallEnded` à l'employé qui appelle même s'il n'y a pas eu de
+décroché.
+
+Push (commande `notification.send`, canal `PUSH`, vers `recipient.subject`),
+`variables.type` :
+
+- `INCOMING_CALL` (+ `callId`, `expiresAt`) : fait sonner. Notification
+  l'envoie « données seules », priorité haute, durée de vie jusqu'à
+  `expiresAt` ; l'appli ignore un push arrivé après.
+- `CALL_ENDED` (+ `callId`) : l'employé a renoncé, l'appli arrête de sonner.
+- `HOTEL_MISSED_CALL` (+ `callId`) : notification ordinaire « Appel manqué ·
+  [hôtel] », avec Rappeler.

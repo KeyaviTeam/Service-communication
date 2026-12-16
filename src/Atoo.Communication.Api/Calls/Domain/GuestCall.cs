@@ -39,6 +39,19 @@ public enum CallEndReason
     AgentFinished,
 }
 
+/// <summary>Qui appelle qui.</summary>
+public enum CallDirection
+{
+    /// <summary>Le voyageur appelle la réception (le cas d'origine).</summary>
+    GuestToHotel,
+
+    /// <summary>
+    /// La réception rappelle le voyageur dans l'appli, depuis un appel à
+    /// rappeler. Le téléphone du voyageur sonne (push d'appel).
+    /// </summary>
+    HotelToGuest,
+}
+
 /// <summary>Ce qu'a produit <see cref="GuestCall.AdvanceRinging"/>, pour prévenir les bons postes.</summary>
 public enum RingAdvance
 {
@@ -75,6 +88,16 @@ public sealed class GuestCall
     /// </summary>
     public static readonly TimeSpan AgentMaxDuration = TimeSpan.FromMinutes(10);
 
+    /// <summary>
+    /// Durée de sonnerie d'un rappel de l'hôtel chez le voyageur : celle d'un
+    /// appel téléphonique ordinaire avant la messagerie. Le push d'appel vit
+    /// aussi longtemps, pas plus (un téléphone qui se réveille après ne sonne pas).
+    /// </summary>
+    public static readonly TimeSpan HotelToGuestRingTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>Nom de l'hôtel gardé avec un rappel (pour la notification du voyageur).</summary>
+    public const int HotelNameMaxLength = 200;
+
     /// <summary>Taille maximale du résumé gardé (JSON) : borne ce qu'un tiers peut faire écrire en base.</summary>
     public const int AgentSummaryMaxLength = 8000;
 
@@ -90,8 +113,23 @@ public sealed class GuestCall
     public Guid LineId { get; private set; }
     public string ReservationReference { get; private set; } = string.Empty;
 
-    /// <summary>Identifiant public du voyageur (le <c>sub</c> de son jeton).</summary>
+    /// <summary>
+    /// Identifiant public du voyageur (le <c>sub</c> de son jeton), quel que
+    /// soit le sens de l'appel : c'est toujours « le voyageur de l'appel ».
+    /// </summary>
     public Guid CallerId { get; private set; }
+
+    /// <summary>Sens de l'appel. Les appels d'avant cette option sont tous <see cref="CallDirection.GuestToHotel"/>.</summary>
+    public CallDirection Direction { get; private set; }
+
+    /// <summary>Rappel de l'hôtel : l'employé qui a lancé l'appel (lui seul peut l'annuler).</summary>
+    public Guid? PlacedBy { get; private set; }
+
+    /// <summary>Rappel de l'hôtel : l'appel manqué qu'on rappelle.</summary>
+    public Guid? CallbackOfCallId { get; private set; }
+
+    /// <summary>Rappel de l'hôtel : nom de l'hôtel au moment de l'appel, pour la notification « Appel manqué ».</summary>
+    public string? HotelName { get; private set; }
 
     /// <summary>Copiés au moment de l'appel, pour l'affichage sur le poste et l'historique.</summary>
     public string CallerName { get; private set; } = string.Empty;
@@ -277,6 +315,96 @@ public sealed class GuestCall
     }
 
     /// <summary>
+    /// La réception rappelle le voyageur dans l'appli, depuis un appel à
+    /// rappeler. L'employé prend le rappel en charge au passage (refusé si un
+    /// collègue l'a déjà) ; le téléphone du voyageur sonne
+    /// <see cref="HotelToGuestRingTimeout"/>.
+    /// </summary>
+    /// <remarks>
+    /// La couche service a déjà vérifié : l'employé est membre de la ligne
+    /// appelée, le séjour est dans sa période de contact, aucun appel n'est en
+    /// cours pour ce séjour et la limite de rappels n'est pas atteinte
+    /// (<see cref="CallLimits.EnsureCanCallBack"/>).
+    /// </remarks>
+    /// <param name="missed">L'appel à rappeler, suivi par le contexte : sa prise en charge est enregistrée avec le rappel.</param>
+    /// <param name="stay">Le séjour de cet appel, relu au moment de rappeler (nom et chambre à jour).</param>
+    /// <param name="hotelName">Nom de l'hôtel s'il est connu, pour la notification du voyageur.</param>
+    public static GuestCall CallBack(GuestCall missed, StayContext stay, Guid employeeId, string? hotelName, DateTimeOffset now)
+    {
+        // Erreurs de programmation : le service passe toujours le séjour de l'appel.
+        ArgumentOutOfRangeException.ThrowIfNotEqual(stay.EstablishmentId, missed.EstablishmentId, nameof(stay));
+        if (!string.Equals(stay.Reference, missed.ReservationReference, StringComparison.Ordinal))
+        {
+            throw new ArgumentException("Le séjour ne correspond pas à l'appel rappelé.", nameof(stay));
+        }
+
+        // Vérifie que le rappel est à faire et le réserve à cet employé.
+        missed.ClaimCallback(employeeId, now);
+
+        var name = string.IsNullOrWhiteSpace(hotelName) ? null : hotelName.Trim();
+        if (name is { Length: > HotelNameMaxLength })
+        {
+            name = name[..HotelNameMaxLength];
+        }
+
+        return new GuestCall
+        {
+            Id = Guid.CreateVersion7(now),
+            EstablishmentId = missed.EstablishmentId,
+            LineId = missed.LineId,
+            ReservationReference = missed.ReservationReference,
+            CallerId = missed.CallerId,
+            CallerName = stay.GuestName,
+            RoomNumber = stay.RoomNumber,
+            Direction = CallDirection.HotelToGuest,
+            PlacedBy = employeeId,
+            CallbackOfCallId = missed.Id,
+            HotelName = name,
+            Status = CallStatus.Ringing,
+            Stage = RingStage.Primary,
+            CreatedAt = now,
+            RingDeadline = now + HotelToGuestRingTimeout,
+        };
+    }
+
+    /// <summary>Le voyageur décroche le rappel de l'hôtel. Renvoyer la demande n'est pas une erreur.</summary>
+    public void AnswerByGuest(Guid guestId, DateTimeOffset now)
+    {
+        EnsureGuestOfHotelCall(guestId);
+        if (Status == CallStatus.Answered)
+        {
+            return;
+        }
+        if (Status != CallStatus.Ringing)
+        {
+            throw new RuleException(RuleCode.CallNotRinging, "Cet appel ne sonne plus.");
+        }
+
+        Status = CallStatus.Answered;
+        AnsweredAt = now;
+        // L'employé qui appelle est déjà dans la conversation : c'est lui qui
+        // « a décroché » au sens du raccroché et de la durée maximale.
+        AnsweredBy = PlacedBy;
+    }
+
+    /// <summary>
+    /// Le voyageur refuse le rappel de l'hôtel : l'appel se termine sans
+    /// réponse. Sans effet s'il ne sonne plus (refus envoyé deux fois).
+    /// </summary>
+    /// <returns>Vrai si l'appel vient de se terminer.</returns>
+    public bool DeclineByGuest(Guid guestId, DateTimeOffset now)
+    {
+        EnsureGuestOfHotelCall(guestId);
+        if (Status != CallStatus.Ringing)
+        {
+            return false;
+        }
+        Status = CallStatus.Missed;
+        EndedAt = now;
+        return true;
+    }
+
+    /// <summary>
     /// Fait avancer la sonnerie quand le délai de l'étape est écoulé, ou
     /// quand tout le monde a refusé : on ajoute la ligne de secours (une
     /// seule fois), sinon l'appel est manqué.
@@ -292,6 +420,20 @@ public sealed class GuestCall
         {
             return RingAdvance.None;
         }
+
+        // Rappel de l'hôtel : un seul téléphone sonne, celui du voyageur. Pas
+        // de secours ni d'agent : sans réponse au bout du délai, c'est manqué.
+        if (Direction == CallDirection.HotelToGuest)
+        {
+            if (now < RingDeadline)
+            {
+                return RingAdvance.None;
+            }
+            Status = CallStatus.Missed;
+            EndedAt = now;
+            return RingAdvance.Missed;
+        }
+
         if (now < RingDeadline && !EveryoneDeclined)
         {
             return RingAdvance.None;
@@ -428,6 +570,10 @@ public sealed class GuestCall
 
         switch (Status)
         {
+            case CallStatus.Ringing when Direction == CallDirection.HotelToGuest:
+                // Raccrocher un rappel qui sonne, c'est le refuser.
+                DeclineByGuest(callerId, now);
+                break;
             case CallStatus.Ringing:
                 Status = CallStatus.Cancelled;
                 EndedAt = now;
@@ -446,6 +592,17 @@ public sealed class GuestCall
     {
         if (Status is CallStatus.Ended or CallStatus.Cancelled or CallStatus.Missed)
         {
+            return;
+        }
+        if (Status == CallStatus.Ringing && Direction == CallDirection.HotelToGuest)
+        {
+            // L'employé renonce avant que le voyageur décroche.
+            if (PlacedBy != employeeId)
+            {
+                throw new RuleException(RuleCode.NotCallParticipant, "Un collègue a lancé cet appel.");
+            }
+            Status = CallStatus.Cancelled;
+            EndedAt = now;
             return;
         }
         if (Status != CallStatus.Answered)
@@ -503,10 +660,23 @@ public sealed class GuestCall
     {
         // À rappeler : un appel manqué, ou un appel du réceptionniste virtuel
         // où le voyageur a laissé un message pour la réception.
-        var needsCallback = Status == CallStatus.Missed || (AnsweredByAgent && CallbackRequested);
+        // Un rappel de l'hôtel resté sans réponse n'est pas, lui, « à rappeler » :
+        // l'appel d'origine reste ouvert, c'est lui qu'on rappelle.
+        var needsCallback = Direction == CallDirection.GuestToHotel
+            && (Status == CallStatus.Missed || (AnsweredByAgent && CallbackRequested));
         if (!needsCallback || CallbackDoneAt is not null)
         {
             throw new RuleException(RuleCode.CallbackNotAvailable, "Il n'y a pas de rappel à faire pour cet appel.");
+        }
+    }
+
+    /// <summary>Les gestes du voyageur sur un rappel : seulement le sien, seulement un rappel de l'hôtel.</summary>
+    private void EnsureGuestOfHotelCall(Guid guestId)
+    {
+        // Même réponse dans les deux cas : on n'apprend rien sur un appel qui n'est pas le sien.
+        if (Direction != CallDirection.HotelToGuest || guestId != CallerId)
+        {
+            throw new RuleException(RuleCode.CallNotFound, "Appel introuvable.");
         }
     }
 
@@ -559,6 +729,23 @@ public static class CallLimits
 {
     public const int MaxAttemptsPerWindow = 5;
     public static readonly TimeSpan AttemptsWindow = TimeSpan.FromMinutes(10);
+
+    /// <summary>Rappels de l'hôtel vers un même séjour, sur la même fenêtre : on ne harcèle pas un voyageur.</summary>
+    public const int MaxCallbacksPerWindow = 3;
+
+    /// <param name="recentCallbacks">Rappels de l'hôtel vers ce séjour sur les 10 dernières minutes.</param>
+    /// <param name="hasOngoingCallForStay">Un appel sonne ou est en cours pour ce séjour (dans un sens ou dans l'autre).</param>
+    public static void EnsureCanCallBack(int recentCallbacks, bool hasOngoingCallForStay)
+    {
+        if (hasOngoingCallForStay)
+        {
+            throw new RuleException(RuleCode.CallInProgress, "Un appel est déjà en cours avec ce client.");
+        }
+        if (recentCallbacks >= MaxCallbacksPerWindow)
+        {
+            throw new RuleException(RuleCode.TooManyCalls, "Plusieurs appels sans réponse : réessayez dans quelques minutes, ou écrivez-lui.");
+        }
+    }
 
     /// <param name="recentAttempts">Appels lancés par ce voyageur sur les 10 dernières minutes.</param>
     /// <param name="hasOngoingCallForStay">Un appel sonne ou est en cours pour ce séjour.</param>

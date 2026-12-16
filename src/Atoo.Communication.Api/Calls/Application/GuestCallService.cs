@@ -130,6 +130,52 @@ public sealed class GuestCallService(
             .Take(50)
             .ToListAsync(cancellationToken);
 
+    /// <summary>
+    /// Le voyageur décroche le rappel de l'hôtel : l'employé qui appelle est
+    /// prévenu, le voyageur reçoit son accès à la voix.
+    /// </summary>
+    public async Task<(GuestCall Call, MediaAccess Media)> AnswerHotelCallAsync(Guid guestId, Guid callId, CancellationToken cancellationToken)
+    {
+        var (call, justAnswered) = await ConflictRetry.RunAsync(db, async () =>
+        {
+            var call = await LoadOwnAsync(guestId, callId, cancellationToken);
+            var wasRinging = call.Status == CallStatus.Ringing;
+            call.AnswerByGuest(guestId, clock.GetUtcNow());
+            await db.SaveChangesAsync(cancellationToken);
+            return (call, wasRinging);
+        });
+
+        if (justAnswered)
+        {
+            await notifier.AnsweredAsync(call);
+            metrics.CallAnswered();
+        }
+        return (call, media.ForGuest(call));
+    }
+
+    /// <summary>Le voyageur refuse le rappel de l'hôtel. Pas de notification « manqué » : il l'a vu.</summary>
+    public async Task<GuestCall> DeclineHotelCallAsync(Guid guestId, Guid callId, CancellationToken cancellationToken)
+    {
+        var (call, declined) = await ConflictRetry.RunAsync(db, async () =>
+        {
+            var call = await LoadOwnAsync(guestId, callId, cancellationToken);
+            var declined = call.DeclineByGuest(guestId, clock.GetUtcNow());
+            await db.SaveChangesAsync(cancellationToken);
+            return (call, declined);
+        });
+
+        if (declined)
+        {
+            await notifier.EndedAsync(call);
+        }
+        return call;
+    }
+
+    private async Task<GuestCall> LoadOwnAsync(Guid guestId, Guid callId, CancellationToken cancellationToken) =>
+        await db.GuestCalls.Include(c => c.Rings)
+            .SingleOrDefaultAsync(c => c.Id == callId && c.CallerId == guestId, cancellationToken)
+        ?? throw CallNotFound();
+
     public async Task<GuestCall> HangUpAsync(Guid guestId, Guid callId, CancellationToken cancellationToken)
     {
         var (call, wasRinging, wasAnswered, stillRinging) = await ConflictRetry.RunAsync(db, async () =>
@@ -146,7 +192,12 @@ public sealed class GuestCallService(
             return (call, wasRinging, wasAnswered, stillRinging);
         });
 
-        if (wasRinging)
+        if (wasRinging && call.Direction == CallDirection.HotelToGuest)
+        {
+            // Rappel de l'hôtel raccroché avant de décrocher : l'employé l'apprend.
+            await notifier.EndedAsync(call);
+        }
+        else if (wasRinging)
         {
             await notifier.StopRingingAsync(call, stillRinging);
         }
@@ -226,7 +277,9 @@ public sealed class GuestCallService(
             ?? throw new RuleException(RuleCode.NoGuestLine, "Cet hôtel ne prend pas encore les appels dans l'application.");
 
         var since = now - CallLimits.AttemptsWindow;
-        var recentAttempts = await db.GuestCalls.CountAsync(c => c.CallerId == guestId && c.CreatedAt >= since, cancellationToken);
+        // Seuls les appels du voyageur comptent : les rappels de l'hôtel ne lui retirent aucun essai.
+        var recentAttempts = await db.GuestCalls.CountAsync(
+            c => c.CallerId == guestId && c.Direction == CallDirection.GuestToHotel && c.CreatedAt >= since, cancellationToken);
         var hasOngoing = await db.GuestCalls.AnyAsync(
             c => c.ReservationReference == stay.Reference && (c.Status == CallStatus.Ringing || c.Status == CallStatus.Answered),
             cancellationToken);

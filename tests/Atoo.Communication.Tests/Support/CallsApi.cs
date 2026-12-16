@@ -169,6 +169,8 @@ public sealed class RecordingNotifier : ICallNotifier
 
     public Task EndedAsync(GuestCall guestCall) => Record(CallEvents.Ended, guestCall, []);
 
+    public Task IncomingAsync(GuestCall guestCall) => Record(CallEvents.Incoming, guestCall, []);
+
     public Task MissedAsync(GuestCall guestCall, IEnumerable<Guid> lineMembers) =>
         Record(CallEvents.Missed, guestCall, lineMembers);
 

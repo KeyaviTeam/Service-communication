@@ -24,6 +24,9 @@ public interface ICallNotifier
 
     /// <summary>Signaler un nouvel appel à rappeler aux membres de la ligne.</summary>
     Task MissedAsync(GuestCall guestCall, IEnumerable<Guid> lineMembers);
+
+    /// <summary>Rappel de l'hôtel : faire sonner l'appli du voyageur, si elle est ouverte (sinon c'est le push).</summary>
+    Task IncomingAsync(GuestCall guestCall);
 }
 
 /// <summary>
@@ -43,13 +46,30 @@ public sealed class SignalRCallNotifier(IHubContext<CommunicationHub> hub) : ICa
     public Task StopRingingAsync(GuestCall guestCall, IEnumerable<Guid> employees) =>
         hub.Clients.Groups(EmployeeGroups(guestCall, employees)).SendAsync(CallEvents.StopRinging, State(guestCall));
 
-    public Task AnsweredAsync(GuestCall guestCall) =>
-        hub.Clients.Group(HubGroups.Guest(guestCall.CallerId)).SendAsync(CallEvents.Answered, State(guestCall));
+    /// <summary>
+    /// Appel du voyageur : on lui dit que la réception a décroché. Rappel de
+    /// l'hôtel : on le dit à l'employé qui appelle, et aux autres appareils
+    /// du voyageur (ils arrêtent de sonner).
+    /// </summary>
+    public Task AnsweredAsync(GuestCall guestCall)
+    {
+        var groups = new List<string> { HubGroups.Guest(guestCall.CallerId) };
+        if (guestCall.Direction == CallDirection.HotelToGuest && guestCall.PlacedBy is { } caller)
+        {
+            groups.Add(HubGroups.Employee(guestCall.EstablishmentId, caller));
+        }
+        return hub.Clients.Groups(groups).SendAsync(CallEvents.Answered, State(guestCall));
+    }
+
+    public Task IncomingAsync(GuestCall guestCall) =>
+        hub.Clients.Group(HubGroups.Guest(guestCall.CallerId)).SendAsync(CallEvents.Incoming, new IncomingCallEvent(
+            guestCall.Id, guestCall.HotelName, guestCall.ReservationReference, guestCall.RingDeadline));
 
     public Task EndedAsync(GuestCall guestCall)
     {
         var groups = new List<string> { HubGroups.Guest(guestCall.CallerId) };
-        if (guestCall.AnsweredBy is { } employee)
+        // Rappel de l'hôtel pas encore décroché : l'employé qui appelle doit le savoir aussi.
+        if ((guestCall.AnsweredBy ?? guestCall.PlacedBy) is { } employee)
         {
             groups.Add(HubGroups.Employee(guestCall.EstablishmentId, employee));
         }

@@ -38,6 +38,15 @@ public static class PushCommands
     public const string MissedCallType = "MISSED_CALL";
 
     /// <summary>
+    /// Types d'un push vers le voyageur pour un rappel de l'hôtel. Notification
+    /// envoie les deux premiers « données seules », en priorité haute et avec
+    /// une durée de vie courte : l'appli fait sonner, ou se tait.
+    /// </summary>
+    public const string IncomingCallType = "INCOMING_CALL";
+    public const string CallEndedType = "CALL_ENDED";
+    public const string HotelMissedCallType = "HOTEL_MISSED_CALL";
+
+    /// <summary>
     /// Le push pour un message reçu, ou <c>null</c> quand personne n'est à
     /// prévenir par push (côté ATOO : l'équipe lit le back-office).
     /// </summary>
@@ -79,10 +88,52 @@ public static class PushCommands
             now);
     }
 
-    private static OutboxMessage ToGuest(Guid guest, string title, string body, string? reference, string correlationId, DateTimeOffset now) =>
-        Build(new { subject = guest, establishment = (Guid?)null, email = (string?)null, phone = (string?)null },
-            new Dictionary<string, string?> { ["title"] = title, ["body"] = body, ["reference"] = reference },
-            correlationId, now);
+    /// <summary>
+    /// « La réception vous appelle » : fait sonner le téléphone du voyageur.
+    /// <c>expiresAt</c> dit jusqu'à quand sonner ; un push arrivé plus tard
+    /// est ignoré (par Notification et par l'appli).
+    /// </summary>
+    public static OutboxMessage ForIncomingCall(GuestCall call, DateTimeOffset now) =>
+        ToGuest(call.CallerId, call.HotelName ?? "Votre hôtel", "La réception vous appelle", call.ReservationReference,
+            call.Id.ToString(), now, new()
+            {
+                ["type"] = IncomingCallType,
+                ["callId"] = call.Id.ToString(),
+                ["expiresAt"] = Iso(call.RingDeadline),
+            });
+
+    /// <summary>Le rappel ne sonne plus (l'employé a raccroché) : l'appli arrête de sonner.</summary>
+    public static OutboxMessage ForCallEnded(GuestCall call, DateTimeOffset now) =>
+        ToGuest(call.CallerId, call.HotelName ?? "Votre hôtel", "Appel terminé", call.ReservationReference,
+            call.Id.ToString(), now, new()
+            {
+                ["type"] = CallEndedType,
+                ["callId"] = call.Id.ToString(),
+            });
+
+    /// <summary>Le voyageur n'a pas décroché le rappel : notification ordinaire, à relire plus tard.</summary>
+    public static OutboxMessage ForHotelMissedCall(GuestCall call, DateTimeOffset now) =>
+        ToGuest(call.CallerId,
+            call.HotelName is { } hotel ? $"Appel manqué · {hotel}" : "Appel manqué",
+            "La réception a essayé de vous joindre.",
+            call.ReservationReference, call.Id.ToString(), now, new()
+            {
+                ["type"] = HotelMissedCallType,
+                ["callId"] = call.Id.ToString(),
+            });
+
+    private static OutboxMessage ToGuest(
+        Guid guest, string title, string body, string? reference, string correlationId, DateTimeOffset now,
+        Dictionary<string, string?>? extra = null)
+    {
+        var variables = new Dictionary<string, string?> { ["title"] = title, ["body"] = body, ["reference"] = reference };
+        foreach (var (key, value) in extra ?? [])
+        {
+            variables[key] = value;
+        }
+        return Build(new { subject = guest, establishment = (Guid?)null, email = (string?)null, phone = (string?)null },
+            variables, correlationId, now);
+    }
 
     private static OutboxMessage ToReception(
         Guid establishment, string type, string title, string body, string? reference, string correlationId, DateTimeOffset now) =>
@@ -105,7 +156,7 @@ public static class PushCommands
             messageId,
             type = Type,
             version = Version,
-            occurredAt = now.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture),
+            occurredAt = Iso(now),
             producer = Producer,
             correlationId,
             data = new
@@ -119,6 +170,9 @@ public static class PushCommands
         };
         return OutboxMessage.Create(messageId, Exchange, RoutingKey, Type, correlationId, JsonSerializer.Serialize(envelope), now);
     }
+
+    private static string Iso(DateTimeOffset instant) =>
+        instant.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
 
     /// <summary>
     /// « 8 h 20 », à l'heure d'Abidjan (UTC, sans heure d'été). Écrit à la main :

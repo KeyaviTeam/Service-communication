@@ -257,6 +257,10 @@ namespace Atoo.Communication.Api.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("callback_done_at");
 
+                    b.Property<Guid?>("CallbackOfCallId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("callback_of_call_id");
+
                     b.Property<bool>("CallbackRequested")
                         .HasColumnType("boolean")
                         .HasColumnName("callback_requested");
@@ -275,6 +279,12 @@ namespace Atoo.Communication.Api.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<string>("Direction")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("direction");
+
                     b.Property<string>("EndReason")
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)")
@@ -288,9 +298,18 @@ namespace Atoo.Communication.Api.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("establishment_id");
 
+                    b.Property<string>("HotelName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("hotel_name");
+
                     b.Property<Guid>("LineId")
                         .HasColumnType("uuid")
                         .HasColumnName("line_id");
+
+                    b.Property<Guid?>("PlacedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("placed_by");
 
                     b.Property<string>("ReservationReference")
                         .IsRequired()

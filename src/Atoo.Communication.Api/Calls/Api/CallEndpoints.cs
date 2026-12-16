@@ -137,6 +137,16 @@ public static class CallEndpoints
 
         client.MapPost("/calls/{callId:guid}/hangup", async (Guid callId, ClaimsPrincipal user, GuestCallService calls, CancellationToken ct) =>
             GuestCallView.From(await calls.HangUpAsync(Guest(user), callId, ct)));
+
+        // Rappel de l'hôtel : décrocher (rend l'accès à la voix) ou refuser.
+        client.MapPost("/calls/{callId:guid}/answer", async (Guid callId, ClaimsPrincipal user, GuestCallService calls, CancellationToken ct) =>
+        {
+            var (call, media) = await calls.AnswerHotelCallAsync(Guest(user), callId, ct);
+            return new StartedCallView(GuestCallView.From(call), media);
+        });
+
+        client.MapPost("/calls/{callId:guid}/decline", async (Guid callId, ClaimsPrincipal user, GuestCallService calls, CancellationToken ct) =>
+            GuestCallView.From(await calls.DeclineHotelCallAsync(Guest(user), callId, ct)));
     }
 
     // ------------------------------------------------- Hôtel : les appels
@@ -163,6 +173,13 @@ public static class CallEndpoints
 
         hotel.MapPost("/calls/{callId:guid}/callback/done", async (Guid callId, HttpContext http, HotelCallService calls, CancellationToken ct) =>
             HotelCallView.From(await calls.CompleteCallbackAsync(Hotel(http), Employee(http), callId, ct)));
+
+        // « Appeler dans l'appli » : rappelle le voyageur de cet appel manqué.
+        hotel.MapPost("/calls/{callId:guid}/callback/call", async (Guid callId, HttpContext http, HotelCallService calls, CancellationToken ct) =>
+        {
+            var (call, media) = await calls.CallBackAsync(Hotel(http), Employee(http), callId, ct);
+            return TypedResults.Created($"{Prefix}/hotel/calls/{call.Id}", new AnsweredCallView(HotelCallView.From(call), media));
+        });
 
         // Prise de service : le poste prouve qu'il est autorisé par son secret.
         hotel.MapPost("/duty", async (

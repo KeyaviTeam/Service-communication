@@ -40,6 +40,7 @@ public sealed class CommunicationDbContext(DbContextOptions<CommunicationDbConte
         // langage, et réordonner une énumération ne corrompt pas les données.
         configurationBuilder.Properties<CallStatus>().HaveConversion<string>().HaveMaxLength(20);
         configurationBuilder.Properties<RingStage>().HaveConversion<string>().HaveMaxLength(20);
+        configurationBuilder.Properties<CallDirection>().HaveConversion<string>().HaveMaxLength(20);
         configurationBuilder.Properties<CallEndReason>().HaveConversion<string>().HaveMaxLength(30);
         configurationBuilder.Properties<ReceptionistMode>().HaveConversion<string>().HaveMaxLength(20);
         configurationBuilder.Properties<DutyEndReason>().HaveConversion<string>().HaveMaxLength(20);

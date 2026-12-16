@@ -24,6 +24,12 @@ public sealed class RingProgression(
     /// <param name="call">Appel suivi par le contexte, sonneries chargées.</param>
     public async Task AdvanceAsync(GuestCall call, DateTimeOffset now, CancellationToken cancellationToken)
     {
+        if (call.Direction == CallDirection.HotelToGuest)
+        {
+            await ExpireHotelCallAsync(call, now, cancellationToken);
+            return;
+        }
+
         var line = await targets.LineAsync(call.EstablishmentId, call.LineId, cancellationToken)
             ?? throw new InvalidOperationException($"Ligne {call.LineId} introuvable pour l'appel {call.Id}.");
         var backup = await targets.LineAsync(call.EstablishmentId, line.BackupLineId, cancellationToken);
@@ -76,6 +82,22 @@ public sealed class RingProgression(
         await notifier.EndedAsync(call);
         await notifier.MissedAsync(call, line.Members.Select(m => m.EmployeeId));
         metrics.CallMissed();
+    }
+
+    /// <summary>
+    /// Rappel de l'hôtel resté sans réponse : le voyageur reçoit « Appel
+    /// manqué » (notification ordinaire, avec Rappeler), l'employé apprend que
+    /// ça ne sonne plus. L'appel d'origine reste dans « à rappeler ».
+    /// </summary>
+    private async Task ExpireHotelCallAsync(GuestCall call, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (call.AdvanceRinging([], CallLine.DefaultRingTimeout, now) != RingAdvance.Missed)
+        {
+            return;
+        }
+        db.Outbox.Add(PushCommands.ForHotelMissedCall(call, now));
+        await db.SaveChangesAsync(cancellationToken);
+        await notifier.EndedAsync(call);
     }
 
     /// <summary>
