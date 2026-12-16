@@ -62,4 +62,25 @@ public static class ContactWindow
         return hotelToday >= stay.CheckIn.AddDays(-DaysBeforeArrival)
             && hotelToday <= stay.CheckOut;
     }
+
+    /// <summary>
+    /// Période où l'HÔTEL peut appeler le voyageur dans l'appli depuis sa
+    /// réservation : dès la confirmation, tant que le séjour est en cours ou à
+    /// venir. Même fin que pour le voyageur (heure de départ passée, départ
+    /// enregistré, annulation), mais pas de début : une réservation confirmée
+    /// pour dans un mois peut déjà être appelée.
+    /// </summary>
+    public static bool IsOpenForHotel(StayContext stay, DateTimeOffset now)
+    {
+        if (!stay.IsActive)
+        {
+            return false;
+        }
+        if (stay.GuestContactEndsAt is { } endsAt && now >= endsAt)
+        {
+            return false;
+        }
+        var hotelToday = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, stay.HotelTimeZone).DateTime);
+        return hotelToday <= stay.CheckOut;
+    }
 }

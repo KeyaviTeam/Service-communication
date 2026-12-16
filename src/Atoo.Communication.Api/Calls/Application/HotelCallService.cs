@@ -91,6 +91,77 @@ public sealed class HotelCallService(
         return (outgoing, media.ForStaff(outgoing, employeeId));
     }
 
+    /// <summary>
+    /// « Appeler » depuis la fiche d'une réservation : le téléphone du
+    /// voyageur sonne dans l'appli, l'employé entre tout de suite dans la salle.
+    /// </summary>
+    /// <remarks>
+    /// Garde-fous : la réservation est de cet hôtel (sinon « introuvable »),
+    /// confirmée, le voyageur a un compte Atoo (sinon <see cref="RuleCode.GuestWithoutApp"/>,
+    /// Business passe alors par le téléphone), le séjour est en cours ou à venir
+    /// (<see cref="ContactWindow.IsOpenForHotel"/>), l'hôtel a une ligne pour
+    /// les voyageurs, aucun autre appel n'est en cours avec ce séjour et au plus
+    /// <see cref="CallLimits.MaxCallbacksPerWindow"/> appels de l'hôtel en 10 minutes
+    /// (rappels compris). La permission <c>calls.answer</c> est exigée par la route.
+    /// </remarks>
+    public async Task<(GuestCall Call, MediaAccess Media)> CallGuestAsync(
+        Guid hotelId, Guid employeeId, string reference, CancellationToken cancellationToken)
+    {
+        var hotelName = (await hotels.FindAsync(hotelId, cancellationToken))?.Name;
+
+        GuestCall outgoing;
+        try
+        {
+            outgoing = await ConflictRetry.RunAsync(db, async () =>
+            {
+                var found = await stays.FindForHotelAsync(hotelId, reference, cancellationToken)
+                    ?? throw new RuleException(RuleCode.StayNotFound, "Réservation introuvable.");
+                var (stay, guestId) = found;
+                if (guestId is not { } guest)
+                {
+                    throw new RuleException(RuleCode.GuestWithoutApp, "Ce client n'a pas l'appli Atoo : appelez son numéro.");
+                }
+
+                var now = clock.GetUtcNow();
+                if (!ContactWindow.IsOpenForHotel(stay, now))
+                {
+                    throw new RuleException(RuleCode.OutsideContactWindow,
+                        "Ce séjour est terminé : on ne peut plus appeler le client dans l'appli.");
+                }
+
+                var lineId = await db.CallLines
+                    .Where(l => l.EstablishmentId == hotelId && l.IsGuestEntry)
+                    .Select(l => (Guid?)l.Id)
+                    .SingleOrDefaultAsync(cancellationToken)
+                    ?? throw new RuleException(RuleCode.NoGuestLine, "Cet hôtel ne prend pas encore les appels dans l'application.");
+
+                var since = now - CallLimits.AttemptsWindow;
+                var recentCalls = await db.GuestCalls.CountAsync(
+                    c => c.ReservationReference == stay.Reference && c.Direction == CallDirection.HotelToGuest && c.CreatedAt >= since,
+                    cancellationToken);
+                var hasOngoing = await db.GuestCalls.AnyAsync(
+                    c => c.ReservationReference == stay.Reference && (c.Status == CallStatus.Ringing || c.Status == CallStatus.Answered),
+                    cancellationToken);
+                CallLimits.EnsureCanCallBack(recentCalls, hasOngoing);
+
+                var call = GuestCall.CallGuest(stay, lineId, guest, employeeId, hotelName, now);
+                db.GuestCalls.Add(call);
+                // Le push qui fait sonner part avec l'appel (même enregistrement) : les deux, ou aucun.
+                db.Outbox.Add(PushCommands.ForIncomingCall(call, now));
+                await db.SaveChangesAsync(cancellationToken);
+                return call;
+            });
+        }
+        catch (DbUpdateException error) when (IsOngoingCallConflict(error))
+        {
+            throw new RuleException(RuleCode.CallInProgress, "Un appel est déjà en cours avec ce client.");
+        }
+
+        await notifier.IncomingAsync(outgoing);
+        metrics.CallStarted();
+        return (outgoing, media.ForStaff(outgoing, employeeId));
+    }
+
     public Task<List<GuestCall>> ListAsync(Guid hotelId, CallStatus? status, CancellationToken cancellationToken) =>
         db.GuestCalls.AsNoTracking()
             .Include(c => c.Rings)

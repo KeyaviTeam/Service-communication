@@ -81,6 +81,7 @@ public sealed partial class ApiExceptionHandler(ILogger<ApiExceptionHandler> log
             or RuleCode.DutyNotActive
             or RuleCode.CallbackNotAvailable
             or RuleCode.CallbackAlreadyClaimed
+            or RuleCode.GuestWithoutApp
             or RuleCode.ConversationClosed => StatusCodes.Status409Conflict,
 
         RuleCode.TooManyCalls or RuleCode.TooManyMessages or RuleCode.ApiRateLimitExceeded => StatusCodes.Status429TooManyRequests,

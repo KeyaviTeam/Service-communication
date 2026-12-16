@@ -21,6 +21,9 @@ public enum RuleCode
     DutyNotActive,
     CallbackNotAvailable,
     CallbackAlreadyClaimed,
+
+    /// <summary>Le voyageur de cette réservation n'a pas de compte Atoo : on l'appelle par le téléphone.</summary>
+    GuestWithoutApp,
     InvalidLineSettings,
 
     /// <summary>Réglage du réceptionniste virtuel incohérent (plage incomplète, mode inconnu, fiche trop longue).</summary>

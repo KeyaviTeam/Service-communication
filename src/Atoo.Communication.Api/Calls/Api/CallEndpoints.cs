@@ -181,6 +181,13 @@ public static class CallEndpoints
             return TypedResults.Created($"{Prefix}/hotel/calls/{call.Id}", new AnsweredCallView(HotelCallView.From(call), media));
         });
 
+        // « Appeler » depuis la fiche réservation : appelle le voyageur dans l'appli.
+        hotel.MapPost("/reservations/{reference}/call", async (string reference, HttpContext http, HotelCallService calls, CancellationToken ct) =>
+        {
+            var (call, media) = await calls.CallGuestAsync(Hotel(http), Employee(http), reference, ct);
+            return TypedResults.Created($"{Prefix}/hotel/calls/{call.Id}", new AnsweredCallView(HotelCallView.From(call), media));
+        });
+
         // Prise de service : le poste prouve qu'il est autorisé par son secret.
         hotel.MapPost("/duty", async (
             HttpContext http,

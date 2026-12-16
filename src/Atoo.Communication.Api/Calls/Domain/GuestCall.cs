@@ -341,11 +341,7 @@ public sealed class GuestCall
         // Vérifie que le rappel est à faire et le réserve à cet employé.
         missed.ClaimCallback(employeeId, now);
 
-        var name = string.IsNullOrWhiteSpace(hotelName) ? null : hotelName.Trim();
-        if (name is { Length: > HotelNameMaxLength })
-        {
-            name = name[..HotelNameMaxLength];
-        }
+        var name = TrimHotelName(hotelName);
 
         return new GuestCall
         {
@@ -365,6 +361,54 @@ public sealed class GuestCall
             CreatedAt = now,
             RingDeadline = now + HotelToGuestRingTimeout,
         };
+    }
+
+    /// <summary>
+    /// La réception appelle le voyageur dans l'appli depuis sa réservation
+    /// (bouton « Appeler » de la fiche), sans appel manqué à rappeler. Même
+    /// sonnerie que le rappel : <see cref="HotelToGuestRingTimeout"/>.
+    /// </summary>
+    /// <remarks>
+    /// La couche service a déjà vérifié : la réservation est de cet hôtel, le
+    /// voyageur a un compte Atoo, le séjour est en cours ou à venir
+    /// (<see cref="ContactWindow.IsOpenForHotel"/>), aucun appel n'est en cours
+    /// et la limite d'appels n'est pas atteinte.
+    /// </remarks>
+    /// <param name="stay">Le séjour, lu pour cet hôtel au moment d'appeler.</param>
+    /// <param name="lineId">La ligne d'entrée des voyageurs : l'appel y est rangé comme un rappel.</param>
+    /// <param name="guestId">Le compte du voyageur, celui que la notification fait sonner.</param>
+    /// <param name="hotelName">Nom de l'hôtel s'il est connu, pour la notification du voyageur.</param>
+    public static GuestCall CallGuest(StayContext stay, Guid lineId, Guid guestId, Guid employeeId, string? hotelName, DateTimeOffset now)
+    {
+        // Erreurs de programmation : le service passe toujours un voyageur et une ligne réels.
+        ArgumentOutOfRangeException.ThrowIfEqual(guestId, Guid.Empty, nameof(guestId));
+        ArgumentOutOfRangeException.ThrowIfEqual(lineId, Guid.Empty, nameof(lineId));
+
+        return new GuestCall
+        {
+            Id = Guid.CreateVersion7(now),
+            EstablishmentId = stay.EstablishmentId,
+            LineId = lineId,
+            ReservationReference = stay.Reference,
+            CallerId = guestId,
+            CallerName = stay.GuestName,
+            RoomNumber = stay.RoomNumber,
+            Direction = CallDirection.HotelToGuest,
+            PlacedBy = employeeId,
+            CallbackOfCallId = null,
+            HotelName = TrimHotelName(hotelName),
+            Status = CallStatus.Ringing,
+            Stage = RingStage.Primary,
+            CreatedAt = now,
+            RingDeadline = now + HotelToGuestRingTimeout,
+        };
+    }
+
+    /// <summary>Nom affiché dans la notification : vide = aucun, coupé à <see cref="HotelNameMaxLength"/>.</summary>
+    private static string? TrimHotelName(string? hotelName)
+    {
+        var name = string.IsNullOrWhiteSpace(hotelName) ? null : hotelName.Trim();
+        return name is { Length: > HotelNameMaxLength } ? name[..HotelNameMaxLength] : name;
     }
 
     /// <summary>Le voyageur décroche le rappel de l'hôtel. Renvoyer la demande n'est pas une erreur.</summary>

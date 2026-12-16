@@ -15,6 +15,13 @@ public interface IStayDirectory
     /// sienne : les trois cas sont volontairement confondus.
     /// </summary>
     Task<StayContext?> FindForGuestAsync(Guid guestId, string reference, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Séjour confirmé d'une réservation de CET hôtel, avec le compte du
+    /// voyageur (<c>null</c> sans compte Atoo). <c>null</c> si la réservation
+    /// est inconnue, pas confirmée, ou d'un autre hôtel : confondus exprès.
+    /// </summary>
+    Task<(StayContext Stay, Guid? GuestId)?> FindForHotelAsync(Guid hotelId, string reference, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -41,7 +48,28 @@ public sealed class DbStayDirectory(CommunicationDbContext db, IOptions<StayOpti
             return null;
         }
 
-        return new StayContext(
+        return ToContext(stay);
+    }
+
+    public async Task<(StayContext Stay, Guid? GuestId)?> FindForHotelAsync(Guid hotelId, string reference, CancellationToken cancellationToken)
+    {
+        if (!StayReference.IsValid(reference))
+        {
+            return null;
+        }
+        var key = StayReference.Key(reference);
+        // Filtré par l'hôtel du jeton : la réservation d'un autre hôtel est « introuvable ».
+        var stay = await db.Stays.AsNoTracking()
+            .SingleOrDefaultAsync(s => s.Reference == key && s.EstablishmentId == hotelId, cancellationToken);
+        if (stay is null || !stay.IsConfirmed)
+        {
+            return null;
+        }
+        return (ToContext(stay), stay.GuestId);
+    }
+
+    private StayContext ToContext(Stay stay) =>
+        new(
             stay.Reference,
             stay.EstablishmentId,
             stay.GuestName ?? UnnamedGuest,
@@ -52,7 +80,6 @@ public sealed class DbStayDirectory(CommunicationDbContext db, IOptions<StayOpti
             options.Value.TimeZone,
             stay.IsCancelled,
             stay.GuestContactEndsAt);
-    }
 }
 
 /// <summary>Format des références de réservation acceptées en entrée.</summary>

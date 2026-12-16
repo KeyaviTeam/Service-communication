@@ -108,6 +108,7 @@ droits reçus d'Hébergement (`staff.access.updated`). Sinon `403` avec
 | `POST` | `/hotel/calls/{id}/decline` | Faire taire son poste. | `calls.answer` |
 | `POST` | `/hotel/calls/{id}/hangup` | Raccrocher (seul celui qui a décroché). | `calls.answer` |
 | `POST` | `/hotel/calls/{id}/callback/claim` | « Je rappelle » (membres de la ligne appelée). | `calls.answer` |
+| `POST` | `/hotel/reservations/{reference}/call` | Appeler le voyageur dans l'appli depuis sa réservation (section 9 bis). Réponse 201 : `{ call, media }`. | `calls.answer` |
 | `POST` | `/hotel/calls/{id}/callback/done` | Rappel fait. | `calls.answer` |
 | `POST` | `/hotel/duty` | Prendre son service depuis ce poste (en-têtes ci-dessous). | `calls.answer` |
 | `GET` | `/hotel/duty` | Mon service en cours (`204` si aucun). | `calls.answer` |
@@ -275,6 +276,7 @@ atoo-contracts) :
 | `DUTY_NOT_ACTIVE` | 409 | Pas de service en cours : le reprendre. |
 | `CALLBACK_NOT_AVAILABLE` | 409 | Pas de rappel à faire (pas manqué, ou déjà rappelé). |
 | `CALLBACK_ALREADY_CLAIMED` | 409 | Un collègue s'occupe déjà du rappel. |
+| `GUEST_WITHOUT_APP` | 409 | Le client de cette réservation n'a pas de compte Atoo : l'appeler par son numéro. |
 | `TOO_MANY_CALLS` | 429 | Trop de tentatives, réessayer plus tard. |
 | `API_RATE_LIMIT_EXCEEDED` | 429 | Limite générale du compte dépassée (toutes routes). L'en-tête `Retry-After` dit dans combien de secondes réessayer. |
 
@@ -329,3 +331,26 @@ Push (commande `notification.send`, canal `PUSH`, vers `recipient.subject`),
 - `CALL_ENDED` (+ `callId`) : l'employé a renoncé, l'appli arrête de sonner.
 - `HOTEL_MISSED_CALL` (+ `callId`) : notification ordinaire « Appel manqué ·
   [hôtel] », avec Rappeler.
+
+## 9 bis. Appeler depuis la fiche réservation
+
+Le bouton « Appeler » de la fiche réservation de Business fait sonner
+l'appli du voyageur sans appel manqué à rappeler :
+`POST /api/v1/communication/hotel/reservations/{reference}/call`
+(`calls.answer`), réponse 201 `{ call, media }`. Même appel
+`HotelToGuest` qu'en section 9 (sonnerie 30 s, pushs, temps réel,
+raccrocher), avec `callbackOfCallId: null`, rangé sur la ligne d'entrée
+des voyageurs.
+
+Quand : **dès la confirmation**, tant que le séjour est en cours ou à venir
+(pas de limite « 3 jours avant » comme pour le voyageur), jusqu'à l'heure de
+départ, le départ enregistré ou l'annulation.
+
+Garde-fous : réservation de l'hôtel du jeton et confirmée (sinon
+`STAY_NOT_FOUND`, référence inconnue ou mal formée comprise), client avec un
+compte Atoo (`GUEST_WITHOUT_APP` : Business compose alors son numéro),
+séjour pas terminé (`OUTSIDE_CONTACT_WINDOW`), ligne d'entrée configurée
+(`NO_GUEST_LINE`), un seul appel vivant par séjour (`CALL_IN_PROGRESS`),
+au plus **3 appels de l'hôtel en 10 minutes** par séjour, rappels compris
+(`TOO_MANY_CALLS`). Pas besoin d'être membre d'une ligne : la permission
+`calls.answer` suffit.

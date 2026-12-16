@@ -27,6 +27,7 @@ public sealed class ProblemCodeTests
         { RuleCode.InvalidLineSettings, "INVALID_LINE_SETTINGS", 400 },
         { RuleCode.InvalidReceptionistSettings, "INVALID_RECEPTIONIST_SETTINGS", 400 },
         { RuleCode.InvalidRequest, "INVALID_REQUEST", 400 },
+        { RuleCode.GuestWithoutApp, "GUEST_WITHOUT_APP", 409 },
         { RuleCode.StayNotFound, "STAY_NOT_FOUND", 404 },
         { RuleCode.CallNotFound, "CALL_NOT_FOUND", 404 },
         { RuleCode.LineNotFound, "LINE_NOT_FOUND", 404 },
