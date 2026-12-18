@@ -70,6 +70,31 @@ public sealed class MessagingFlowTests : IDisposable
     }
 
     [Fact]
+    public async Task L_hotel_marque_traite_sans_repondre_et_le_voyageur_ne_le_peut_pas()
+    {
+        var (_, reference, guest) = await _scenario.GuestAsync();
+        using var staff = _scenario.Staff(Guid.NewGuid());
+        var opened = await OpenStayAsync(guest, reference);
+        await SendAsync(guest, "client", opened.Id, "Merci pour tout !");
+
+        // Le voyageur ne peut pas sortir sa conversation des « à traiter ».
+        var refused = await guest.PostAsync($"{Prefix}/client/conversations/{opened.Id}/handled", null);
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, refused.StatusCode);
+
+        var handled = await (await staff.PostAsync($"{Prefix}/hotel/conversations/{opened.Id}/handled", null))
+            .ReadAsync<ConversationView>();
+        Assert.False(handled.IsAwaitingTeam);
+        Assert.NotNull(handled.HandledAt);
+        // Enregistré : la boîte de l'hôtel ne la remet pas « à traiter » au rechargement.
+        Assert.DoesNotContain(await ListAsync(staff, "hotel/conversations?filter=to-handle"), c => c.Id == opened.Id);
+        Assert.Null(Assert.Single(await ListAsync(guest, "client/conversations"), c => c.Id == opened.Id).HandledAt);
+
+        // Un nouveau message du voyageur la remet « à traiter ».
+        await SendAsync(guest, "client", opened.Id, "Une dernière question : le parking ?");
+        Assert.Contains(await ListAsync(staff, "hotel/conversations?filter=to-handle"), c => c.Id == opened.Id);
+    }
+
+    [Fact]
     public async Task Rouvrir_la_conversation_d_un_sejour_rend_la_meme()
     {
         var (_, reference, guest) = await _scenario.GuestAsync();

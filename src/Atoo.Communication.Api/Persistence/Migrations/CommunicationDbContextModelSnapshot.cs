@@ -507,6 +507,10 @@ namespace Atoo.Communication.Api.Persistence.Migrations
                         .HasColumnType("character varying(64)")
                         .HasColumnName("reservation_reference");
 
+                    b.Property<DateTimeOffset?>("TeamHandledAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("team_handled_at");
+
                     b.Property<Guid?>("TeamReadMessageId")
                         .HasColumnType("uuid")
                         .HasColumnName("team_read_message_id");

@@ -84,6 +84,11 @@ public static class MessageEndpoints
             Guid conversationId, MarkReadRequest? body, HttpContext http, MessagingService messaging, CancellationToken ct) =>
             messaging.MarkReadAsync(participantOf(http), conversationId,
                 body?.MessageId ?? throw new RuleException(RuleCode.InvalidRequest, "Message lu requis."), ct));
+
+        // « Traité » sans répondre : réservé à l'équipe qui répond (refusé au demandeur).
+        side.MapPost("/conversations/{conversationId:guid}/handled", (
+            Guid conversationId, HttpContext http, MessagingService messaging, CancellationToken ct) =>
+            messaging.MarkHandledAsync(participantOf(http), conversationId, ct));
     }
 
     private static bool ToHandle(string? filter) => filter switch

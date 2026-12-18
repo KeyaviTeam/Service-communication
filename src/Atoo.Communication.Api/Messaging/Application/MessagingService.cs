@@ -110,7 +110,8 @@ public sealed class MessagingService(
         var query = db.Conversations.Where(c => c.Kind == ConversationKind.Stay && c.EstablishmentId == hotelId && c.LastMessageAt != null);
         if (toHandleOnly)
         {
-            query = query.Where(c => c.LastMessageSide == ConversationSide.Guest);
+            query = query.Where(c => c.LastMessageSide == ConversationSide.Guest
+                && c.TeamHandledAt == null);
         }
         return ListAsync(query, ConversationSide.Hotel, viewerIsRequester: false, toHandleFirst: true, cancellationToken);
     }
@@ -126,7 +127,8 @@ public sealed class MessagingService(
         }
         if (toHandleOnly)
         {
-            query = query.Where(c => c.LastMessageSide != ConversationSide.Atoo);
+            query = query.Where(c => c.LastMessageSide != ConversationSide.Atoo
+                && c.TeamHandledAt == null);
         }
         return ListAsync(query, ConversationSide.Atoo, viewerIsRequester: false, toHandleFirst: true, cancellationToken);
     }
@@ -246,6 +248,24 @@ public sealed class MessagingService(
         return await ViewAsync(conversation, side, cancellationToken);
     }
 
+    /// <summary>
+    /// « Traité » sans répondre : la conversation sort des « à traiter » jusqu'au
+    /// prochain message du demandeur. Déjà traitée : rien ne change.
+    /// </summary>
+    public async Task<ConversationView> MarkHandledAsync(Participant participant, Guid conversationId, CancellationToken cancellationToken)
+    {
+        var (conversation, side) = await ConflictRetry.RunAsync(db, async () =>
+        {
+            var (conversation, side) = await LoadAsync(participant, conversationId, tracked: true, cancellationToken);
+            if (conversation.MarkHandled(side, clock.GetUtcNow()))
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            return (conversation, side);
+        });
+        return await ViewAsync(conversation, side, cancellationToken);
+    }
+
     // ------------------------------------------------------------ Outils
 
     /// <summary>
@@ -312,7 +332,8 @@ public sealed class MessagingService(
         IQueryable<Conversation> query, ConversationSide viewer, bool viewerIsRequester, bool toHandleFirst, CancellationToken cancellationToken)
     {
         var ordered = toHandleFirst
-            ? query.OrderByDescending(c => c.LastMessageSide != viewer).ThenByDescending(c => c.LastMessageAt)
+            ? query.OrderByDescending(c => c.LastMessageSide != viewer
+                    && c.TeamHandledAt == null).ThenByDescending(c => c.LastMessageAt)
             : query.OrderByDescending(c => c.LastMessageAt);
 
         var rows = await ordered.Take(ListLimit)

@@ -76,6 +76,24 @@ public sealed class ConversationTests
     }
 
     [Fact]
+    public void Traite_sans_repondre_sort_des_a_traiter_jusqu_au_prochain_message_du_voyageur()
+    {
+        var conversation = StayConversation();
+        conversation.Post(ConversationSide.Guest, Given.Guest, "Un lit bébé ?", Guid.NewGuid(), null, Now);
+
+        // Le voyageur ne peut pas se « traiter » lui-même.
+        Assert.Throws<Atoo.Communication.Api.Common.RuleException>(() => conversation.MarkHandled(ConversationSide.Guest, Now));
+
+        Assert.True(conversation.MarkHandled(ConversationSide.Hotel, Now.AddMinutes(1)));
+        Assert.False(conversation.IsAwaitingTeam);
+        // Déjà traitée : rien ne change.
+        Assert.False(conversation.MarkHandled(ConversationSide.Hotel, Now.AddMinutes(2)));
+
+        conversation.Post(ConversationSide.Guest, Given.Guest, "Et une bouilloire ?", Guid.NewGuid(), null, Now.AddMinutes(3));
+        Assert.True(conversation.IsAwaitingTeam);
+    }
+
+    [Fact]
     public void Apres_l_heure_de_depart_le_voyageur_n_ecrit_plus_mais_l_hotel_si()
     {
         var departure = Now.AddHours(2);

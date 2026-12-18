@@ -40,6 +40,7 @@ public sealed record MessagePageView(IReadOnlyList<MessageView> Messages, bool H
 /// <param name="IsAwaitingTeam">Le dernier mot est au demandeur : l'équipe doit répondre.</param>
 /// <param name="CanWrite">Le côté qui regarde peut-il écrire maintenant ?</param>
 /// <param name="WritableUntil">Jusqu'à quand le côté qui regarde peut écrire.</param>
+/// <param name="HandledAt">Marquée « traitée » par l'équipe sans réponse (vide pour le demandeur).</param>
 public sealed record ConversationView(
     Guid Id,
     ConversationKind Kind,
@@ -53,7 +54,8 @@ public sealed record ConversationView(
     DateTimeOffset? LastMessageAt,
     string? LastMessagePreview,
     int UnreadCount,
-    Guid? ReadByOtherSide)
+    Guid? ReadByOtherSide,
+    DateTimeOffset? HandledAt = null)
 {
     public static ConversationView For(Conversation conversation, ConversationSide viewer, int unreadCount, DateTimeOffset now) => new(
         conversation.Id,
@@ -71,7 +73,8 @@ public sealed record ConversationView(
         conversation.LastMessageAt,
         conversation.LastMessagePreview,
         unreadCount,
-        conversation.ReadByOtherSide(viewer));
+        conversation.ReadByOtherSide(viewer),
+        viewer == conversation.RequesterSide ? null : conversation.TeamHandledAt);
 }
 
 /// <summary>

@@ -107,8 +107,34 @@ public sealed class Conversation
     /// <summary>Côté qui répond : l'hôtel pour un séjour, ATOO pour le support.</summary>
     public ConversationSide TeamSide => Kind == ConversationKind.Stay ? ConversationSide.Hotel : ConversationSide.Atoo;
 
-    /// <summary>« À traiter » : le dernier mot est au demandeur, l'équipe doit répondre.</summary>
-    public bool IsAwaitingTeam => LastMessageSide == RequesterSide;
+    /// <summary>
+    /// Quand l'équipe a marqué la conversation « traitée » sans répondre (la
+    /// demande est réglée autrement). Un nouveau message du demandeur la remet
+    /// « à traiter ».
+    /// </summary>
+    public DateTimeOffset? TeamHandledAt { get; private set; }
+
+    /// <summary>« À traiter » : le dernier mot est au demandeur, et l'équipe ne l'a pas marqué traité depuis.</summary>
+    public bool IsAwaitingTeam => LastMessageSide == RequesterSide && TeamHandledAt is null;
+
+    /// <summary>
+    /// « Traité » : seule l'équipe qui répond peut le dire, et seulement quand
+    /// la conversation attend une réponse.
+    /// </summary>
+    /// <returns>Vrai si la conversation vient de sortir des « à traiter ».</returns>
+    public bool MarkHandled(ConversationSide side, DateTimeOffset now)
+    {
+        if (side != TeamSide)
+        {
+            throw new RuleException(RuleCode.InvalidRequest, "Seule l'équipe qui répond peut marquer une conversation traitée.");
+        }
+        if (!IsAwaitingTeam)
+        {
+            return false;
+        }
+        TeamHandledAt = now;
+        return true;
+    }
 
     public static Conversation ForStay(StayContext stay, Guid guestId, DateTimeOffset now)
     {
@@ -245,6 +271,10 @@ public sealed class Conversation
 
         LastMessageAt = now;
         LastMessageSide = side;
+        if (side == RequesterSide)
+        {
+            TeamHandledAt = null; // nouveau message du demandeur : de nouveau « à traiter »
+        }
         LastMessagePreview = MessageRules.Preview(cleanText);
         return message;
     }
